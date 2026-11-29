@@ -1,0 +1,6 @@
+{
+  "name": "StoryBox",
+  "description": "Kid-friendly Raspberry Pi MP3 and audiobook player with a 5-inch touchscreen kiosk and local Wi-Fi parent portal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

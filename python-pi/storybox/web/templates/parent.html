@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StoryBox Parent Portal</title>
+    <style>
+      :root {
+        --bg: #11161d;
+        --surface: #1a222d;
+        --border: #26303e;
+        --text: #f2efe9;
+        --muted: #9aa5b4;
+        --accent: #e07a3f;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.5;
+      }
+      header {
+        border-bottom: 1px solid var(--border);
+        background: rgba(26, 34, 45, 0.92);
+        padding: 16px 24px;
+        position: sticky;
+        top: 0;
+        z-index: 20;
+      }
+      .header-inner, main {
+        max-width: 1040px;
+        margin: 0 auto;
+      }
+      .header-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      .brand { font-size: 1.2rem; font-weight: 700; }
+      main { padding: 24px 16px 48px; display: grid; gap: 24px; }
+      .grid-2 { display: grid; gap: 24px; grid-template-columns: 1fr; }
+      @media (min-width: 860px) { .grid-2 { grid-template-columns: 7fr 5fr; } }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 20px;
+      }
+      h1, h2 { margin: 0 0 6px; font-size: 1.25rem; }
+      .muted { color: var(--muted); font-size: 0.875rem; margin: 0; }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      label { display: block; font-size: 0.8rem; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+      input[type="text"], select {
+        width: 100%;
+        height: 42px;
+        padding: 0 12px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+        font-size: 0.9rem;
+      }
+      .dropzone {
+        margin: 16px 0;
+        border: 2px dashed var(--border);
+        background: var(--bg);
+        border-radius: 14px;
+        padding: 22px;
+        text-align: center;
+        cursor: pointer;
+      }
+      .dropzone.active { border-color: var(--accent); }
+      .btn {
+        height: 42px;
+        padding: 0 16px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+        font-weight: 600;
+        font-size: 0.875rem;
+        cursor: pointer;
+      }
+      .btn-primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #11161d;
+        width: 100%;
+        height: 46px;
+      }
+      .btn-danger { color: #f87171; }
+      .fields { display: grid; gap: 12px; margin-bottom: 14px; }
+      .fields-2 { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
+      input[type="range"] { width: 100%; accent-color: var(--accent); }
+      .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+      .seg button.active { border-color: var(--accent); color: var(--accent); }
+      .lib-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 14px 0;
+        border-bottom: 1px solid var(--border);
+        flex-wrap: wrap;
+      }
+      .lib-item:last-child { border-bottom: none; padding-bottom: 0; }
+      .thumb { width: 56px; height: 56px; border-radius: 12px; object-fit: cover; background: var(--bg); border: 1px solid var(--border); }
+      .banner {
+        border-radius: 12px;
+        padding: 12px 16px;
+        font-size: 0.9rem;
+        font-weight: 600;
+        border: 1px solid var(--border);
+        background: var(--surface);
+      }
+      .banner.ok { border-color: #15803d; color: #86efac; }
+      .banner.err { border-color: #b91c1c; color: #fca5a5; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="header-inner">
+        <div class="brand">StoryBox Parent</div>
+        <button class="btn" id="scanBtn" type="button">Scan Media Folder</button>
+      </div>
+    </header>
+
+    <main>
+      <div id="statusBox" style="display:none"></div>
+
+      <div class="grid-2">
+        <section class="card">
+          <h1>Add Stories &amp; Music</h1>
+          <p class="muted">Upload MP3, M4B, M4A, OGG, WAV, or FLAC files directly to the Raspberry Pi.</p>
+
+          <form id="uploadForm">
+            <div class="dropzone" id="dropzone">
+              <strong>Tap or drop audio files here</strong>
+              <p class="muted" id="fileSummary" style="margin-top:4px">Multiple chapters or songs supported</p>
+              <input id="audioInput" type="file" multiple accept="audio/*,.mp3,.m4a,.m4b,.ogg,.opus,.wav,.flac" hidden />
+            </div>
+
+            <div class="fields">
+              <div>
+                <label for="targetSelect">Add to</label>
+                <select id="targetSelect">
+                  <option value="new">Create a new Book or Album</option>
+                  {% for col in collections %}
+                  <option value="{{ col.id }}">Existing: {{ col.title }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+
+              <div class="fields-2" id="newMetaFields">
+                <div>
+                  <label for="titleInput">Title</label>
+                  <input id="titleInput" type="text" placeholder="e.g. Winnie the Pooh" />
+                </div>
+                <div>
+                  <label for="authorInput">Author / Artist</label>
+                  <input id="authorInput" type="text" placeholder="e.g. A. A. Milne" />
+                </div>
+              </div>
+
+              <div class="row">
+                <select id="kindSelect" style="width:auto">
+                  <option value="audiobook">Audiobook</option>
+                  <option value="music">Music</option>
+                </select>
+
+                <label class="btn" style="display:inline-flex;align-items:center;margin:0;cursor:pointer">
+                  <span id="coverLabel">Optional Cover Art</span>
+                  <input id="coverInput" type="file" accept="image/*" hidden />
+                </label>
+              </div>
+            </div>
+
+            <button class="btn btn-primary" type="submit" id="uploadBtn">Upload to StoryBox</button>
+          </form>
+          <p class="muted" style="margin-top:12px">Media folder: {{ media_dir }}</p>
+        </section>
+
+        <section class="card">
+          <h2>Hearing Safety &amp; WM8960 HAT</h2>
+          <p class="muted" style="margin-bottom:18px">Enforced on the touchscreen and ALSA hardware mixer.</p>
+
+          <div style="margin-bottom:18px">
+            <div class="row">
+              <label for="maxVolSlider" style="margin:0">Max Volume Limit</label>
+              <strong id="maxVolValue" style="color:var(--accent)">{{ settings.max_volume_percent }}%</strong>
+            </div>
+            <input id="maxVolSlider" type="range" min="15" max="100" step="5" value="{{ settings.max_volume_percent }}" />
+            <p class="muted">Current playback volume: <span id="curVolValue">{{ settings.current_volume_percent }}%</span></p>
+          </div>
+
+          <div style="margin-bottom:18px">
+            <label>WM8960 Audio Output</label>
+            <div class="seg" id="outputSeg">
+              <button type="button" class="btn {% if settings.audio_output == 'auto' %}active{% endif %}" data-output="auto">Auto</button>
+              <button type="button" class="btn {% if settings.audio_output == 'headphone' %}active{% endif %}" data-output="headphone">3.5mm Jack</button>
+              <button type="button" class="btn {% if settings.audio_output == 'speaker' %}active{% endif %}" data-output="speaker">Speaker HAT</button>
+            </div>
+          </div>
+
+          <div style="margin-bottom:18px">
+            <label for="orientationSelect">5" Display Layout</label>
+            <select id="orientationSelect">
+              <option value="auto" {% if settings.orientation == 'auto' %}selected{% endif %}>Auto-detect</option>
+              <option value="portrait" {% if settings.orientation == 'portrait' %}selected{% endif %}>Portrait (720×1280)</option>
+              <option value="landscape" {% if settings.orientation == 'landscape' %}selected{% endif %}>Landscape (1280×720)</option>
+            </select>
+          </div>
+
+          <div class="muted" style="border-top:1px solid var(--border);padding-top:12px">
+            Hardware:
+            {% if hardware.wm8960_detected %}
+              WM8960 ALSA Card {{ hardware.card_index }} ({{ hardware.card_name }})
+            {% else %}
+              Software audio fallback ({{ hardware.platform }})
+            {% endif %}
+          </div>
+        </section>
+      </div>
+
+      <section class="card">
+        <h2>Shelf Library ({{ collections|length }})</h2>
+        <div id="libraryList">
+          {% for col in collections %}
+          <div class="lib-item">
+            <div class="row" style="flex:1;min-width:220px;justify-content:flex-start">
+              <img class="thumb" src="/api/cover/{{ col.id }}" alt="{{ col.title }}" />
+              <div>
+                <strong>{{ col.title }}</strong>
+                <p class="muted">{{ col.author }} · {{ col.kind|title }} · {{ col.tracks|length }} tracks</p>
+              </div>
+            </div>
+            <div class="row">
+              {% if col.id in bookmarks %}
+              <button type="button" class="btn" onclick="resetBookmark('{{ col.id }}')">Reset Bookmark</button>
+              {% endif %}
+              <button type="button" class="btn btn-danger" onclick="deleteCollection('{{ col.id }}', this)">Delete</button>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+    </main>
+
+    <script>
+      const statusBox = document.getElementById('statusBox');
+      function showStatus(msg, ok = true) {
+        statusBox.style.display = 'block';
+        statusBox.className = 'banner ' + (ok ? 'ok' : 'err');
+        statusBox.textContent = msg;
+      }
+
+      const audioInput = document.getElementById('audioInput');
+      const coverInput = document.getElementById('coverInput');
+      const dropzone = document.getElementById('dropzone');
+      const fileSummary = document.getElementById('fileSummary');
+      const targetSelect = document.getElementById('targetSelect');
+      const newMetaFields = document.getElementById('newMetaFields');
+      const kindSelect = document.getElementById('kindSelect');
+
+      let stagedFiles = [];
+      function updateFileSummary() {
+        fileSummary.textContent = stagedFiles.length
+          ? `${stagedFiles.length} file(s) ready: ${stagedFiles.map(f => f.name).join(', ')}`
+          : 'Multiple chapters or songs supported';
+      }
+
+      dropzone.addEventListener('click', () => audioInput.click());
+      dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('active'); });
+      dropzone.addEventListener('dragleave', () => dropzone.classList.remove('active'));
+      dropzone.addEventListener('drop', e => {
+        e.preventDefault();
+        dropzone.classList.remove('active');
+        stagedFiles = Array.from(e.dataTransfer.files);
+        updateFileSummary();
+      });
+      audioInput.addEventListener('change', () => {
+        stagedFiles = Array.from(audioInput.files);
+        updateFileSummary();
+      });
+      coverInput.addEventListener('change', () => {
+        document.getElementById('coverLabel').textContent = coverInput.files[0]?.name || 'Optional Cover Art';
+      });
+      targetSelect.addEventListener('change', () => {
+        const isNew = targetSelect.value === 'new';
+        newMetaFields.style.display = isNew ? 'grid' : 'none';
+        kindSelect.style.display = isNew ? 'block' : 'none';
+      });
+
+      document.getElementById('uploadForm').addEventListener('submit', async e => {
+        e.preventDefault();
+        if (!stagedFiles.length) return showStatus('Select at least one audio file first.', false);
+        const btn = document.getElementById('uploadBtn');
+        btn.disabled = true;
+        btn.textContent = 'Uploading...';
+        try {
+          const fd = new FormData();
+          fd.append('collection_id', targetSelect.value);
+          fd.append('title', document.getElementById('titleInput').value);
+          fd.append('author', document.getElementById('authorInput').value);
+          fd.append('kind', kindSelect.value);
+          for (const f of stagedFiles) fd.append('audio_files', f);
+          if (coverInput.files[0]) fd.append('cover_file', coverInput.files[0]);
+          const res = await fetch('/api/upload', { method: 'POST', body: fd });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || 'Upload failed');
+          location.reload();
+        } catch (err) {
+          showStatus(err.message, false);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Upload to StoryBox';
+        }
+      });
+
+      document.getElementById('scanBtn').addEventListener('click', async () => {
+        const res = await fetch('/api/scan', { method: 'POST' });
+        if (res.ok) location.reload();
+      });
+
+      async function patchSettings(payload) {
+        const res = await fetch('/api/settings', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          document.getElementById('curVolValue').textContent = data.settings.current_volume_percent + '%';
+        }
+      }
+
+      const maxVolSlider = document.getElementById('maxVolSlider');
+      maxVolSlider.addEventListener('input', () => {
+        document.getElementById('maxVolValue').textContent = maxVolSlider.value + '%';
+      });
+      maxVolSlider.addEventListener('change', () => patchSettings({ max_volume_percent: Number(maxVolSlider.value) }));
+
+      document.querySelectorAll('#outputSeg button').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('#outputSeg button').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          patchSettings({ audio_output: btn.dataset.output });
+        });
+      });
+
+      document.getElementById('orientationSelect').addEventListener('change', e => {
+        patchSettings({ orientation: e.target.value });
+      });
+
+      async function resetBookmark(id) {
+        const res = await fetch(`/api/collections/${encodeURIComponent(id)}/bookmark`, { method: 'DELETE' });
+        if (res.ok) location.reload();
+      }
+
+      async function deleteCollection(id, btn) {
+        if (btn.dataset.armed !== '1') {
+          btn.dataset.armed = '1';
+          btn.textContent = 'Confirm Delete';
+          return;
+        }
+        const res = await fetch(`/api/collections/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (res.ok) location.reload();
+      }
+    </script>
+  </body>
+</html>

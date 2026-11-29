@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # StoryBox Python (Kivy + FastAPI + mpv) Installer for Raspberry Pi OS Lite
-# Configures direct DRM/KMS fullscreen auto-boot on tty1 via systemd.
+# Uses prebuilt Debian Bookworm packages (python3-kivy, python3-pil) so a 1 GB Pi 3B+
+# never compiles Kivy from source, and configures DRM/KMS fullscreen auto-boot on tty1.
 
 APP_DIR="${STORYBOX_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 USER_NAME="${SUDO_USER:-$USER}"
@@ -12,19 +13,27 @@ DATA_DIR="${STORYBOX_DATA_DIR:-$APP_DIR/data}"
 
 echo "Installing StoryBox for Raspberry Pi OS Lite in: $APP_DIR"
 
+# Recover automatically if an earlier apt/dpkg run was interrupted
+sudo dpkg --configure -a
+
 sudo apt-get update
 sudo apt-get install -y \
-  python3-venv python3-dev build-essential pkg-config \
+  python3-venv python3-dev python3-kivy python3-pil \
   libmpv-dev mpv alsa-utils \
-  libsdl2-2.0-0 libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev libsdl2-ttf-dev \
-  libdrm-dev libgbm-dev libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev \
-  libmtdev-dev libevdev2 libudev-dev libinput10
+  libsdl2-2.0-0 libsdl2-image-2.0-0 libsdl2-mixer-2.0-0 libsdl2-ttf-2.0-0 \
+  libdrm2 libgbm1 libgles2 libmtdev1 libevdev2 libinput10
 
 mkdir -p "$MEDIA_DIR" "$DATA_DIR"
 
-python3 -m venv "$VENV_DIR"
+python3 -m venv --system-site-packages "$VENV_DIR"
 "$VENV_DIR/bin/pip" install --upgrade pip
-"$VENV_DIR/bin/pip" install -r "$APP_DIR/requirements.txt"
+"$VENV_DIR/bin/pip" install --prefer-binary \
+  "fastapi>=0.115.0" \
+  "uvicorn>=0.32.0" \
+  "python-multipart>=0.0.12" \
+  "jinja2>=3.1.4" \
+  "mutagen>=1.47.0" \
+  "python-mpv>=1.0.7"
 
 # Grant display (DRM/KMS), touch (/dev/input), audio (WM8960), and tty1 permissions
 sudo usermod -aG video,render,input,audio,tty "$USER_NAME" || true

@@ -51,7 +51,12 @@ class RoundedImage(StencilView):
     def __init__(self, source: str = "", radius_dp: float = 16, **kwargs) -> None:
         super().__init__(**kwargs)
         self.radius_dp = radius_dp
-        self.img = Image(source=source, fit_mode="cover")
+        self.img = Image(source=source)
+        if hasattr(self.img, "fit_mode"):
+            self.img.fit_mode = "cover"
+        else:
+            self.img.allow_stretch = True
+            self.img.keep_ratio = False
         self.add_widget(self.img)
 
         with self.canvas.before:

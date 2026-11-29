@@ -77,7 +77,8 @@ WantedBy=multi-user.target
 EOF
 
 sudo systemctl daemon-reload
-sudo systemctl enable --now storybox-kiosk.service
+sudo systemctl enable storybox-kiosk.service
+sudo systemctl restart storybox-kiosk.service
 
 echo ""
 echo "Done! StoryBox is running and will auto-boot on tty1 at power-on."

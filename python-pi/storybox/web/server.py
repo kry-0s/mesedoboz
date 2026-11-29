@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -37,18 +37,16 @@ def create_web_app(
         return RedirectResponse(url="/parent")
 
     @app.get("/parent", response_class=HTMLResponse)
-    def parent_portal(request: Request):
-        return templates.TemplateResponse(
-            "parent.html",
-            {
-                "request": request,
-                "collections": library.collections,
-                "bookmarks": db.get_bookmarks(),
-                "settings": db.get_settings(),
-                "hardware": wm8960.detect(),
-                "media_dir": str(MEDIA_DIR),
-            },
+    def parent_portal():
+        template = templates.env.get_template("parent.html")
+        html = template.render(
+            collections=library.collections,
+            bookmarks=db.get_bookmarks(),
+            settings=db.get_settings(),
+            hardware=wm8960.detect(),
+            media_dir=str(MEDIA_DIR),
         )
+        return HTMLResponse(html)
 
     @app.get("/api/cover/{collection_id}")
     def get_cover(collection_id: str):

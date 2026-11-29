@@ -239,9 +239,9 @@
             </div>
             <div class="row">
               {% if col.id in bookmarks %}
-              <button type="button" class="btn" onclick="resetBookmark('{{ col.id }}')">Reset Bookmark</button>
+              <button type="button" class="btn" data-id="{{ col.id }}" onclick="resetBookmark(this.dataset.id)">Reset Bookmark</button>
               {% endif %}
-              <button type="button" class="btn btn-danger" onclick="deleteCollection('{{ col.id }}', this)">Delete</button>
+              <button type="button" class="btn btn-danger" data-id="{{ col.id }}" onclick="deleteCollection(this.dataset.id, this)">Delete</button>
             </div>
           </div>
           {% endfor %}

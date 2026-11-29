@@ -7,8 +7,8 @@ from typing import Any, Dict, Optional
 from .config import DATA_DIR, DB_PATH
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
-    "max_volume_percent": 65,
-    "current_volume_percent": 50,
+    "max_volume_percent": 100,
+    "current_volume_percent": 100,
     "audio_output": "auto",  # auto | headphone | speaker
     "orientation": "auto",   # auto | portrait | landscape
     "last_played_collection_id": None,

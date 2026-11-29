@@ -47,6 +47,7 @@ export function ParentPortalView({ onBackToKiosk }: ParentPortalViewProps) {
   const [selectedCoverFile, setSelectedCoverFile] = useState<File | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ loaded: number; total: number; percent: number } | null>(null);
   const [scanning, setScanning] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
@@ -88,6 +89,7 @@ export function ParentPortalView({ onBackToKiosk }: ParentPortalViewProps) {
     }
 
     setUploading(true);
+    setUploadProgress({ loaded: 0, total: 0, percent: 0 });
     setStatusBanner(null);
     try {
       const form = new FormData();
@@ -105,9 +107,32 @@ export function ParentPortalView({ onBackToKiosk }: ParentPortalViewProps) {
         form.append('coverFile', selectedCoverFile);
       }
 
-      const res = await fetch('/api/upload', { method: 'POST', body: form });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Upload failed');
+      const uploadedCount = selectedAudioFiles.length;
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/upload');
+        xhr.upload.addEventListener('progress', (ev) => {
+          if (!ev.lengthComputable) return;
+          const percent = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
+          setUploadProgress({ loaded: ev.loaded, total: ev.total, percent });
+        });
+        xhr.addEventListener('load', () => {
+          let data: { error?: string } = {};
+          try {
+            data = JSON.parse(xhr.responseText || '{}');
+          } catch {
+            // ignore non-json
+          }
+          if (xhr.status >= 200 && xhr.status < 300) {
+            setUploadProgress((prev) => (prev ? { ...prev, percent: 100 } : { loaded: 1, total: 1, percent: 100 }));
+            resolve();
+          } else {
+            reject(new Error(data.error || 'Upload failed'));
+          }
+        });
+        xhr.addEventListener('error', () => reject(new Error('Network error during upload')));
+        xhr.send(form);
+      });
 
       setSelectedAudioFiles([]);
       setSelectedCoverFile(null);
@@ -116,7 +141,7 @@ export function ParentPortalView({ onBackToKiosk }: ParentPortalViewProps) {
       await refreshLibrary(false);
       setStatusBanner({
         kind: 'success',
-        text: `Added ${selectedAudioFiles.length} audio file${selectedAudioFiles.length > 1 ? 's' : ''} to your StoryBox shelf.`,
+        text: `Added ${uploadedCount} audio file${uploadedCount > 1 ? 's' : ''} to your StoryBox shelf.`,
       });
     } catch (err) {
       setStatusBanner({
@@ -125,6 +150,7 @@ export function ParentPortalView({ onBackToKiosk }: ParentPortalViewProps) {
       });
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -397,6 +423,29 @@ export function ParentPortalView({ onBackToKiosk }: ParentPortalViewProps) {
                   className="hidden"
                 />
               </div>
+
+              {uploading && uploadProgress && (
+                <div className="rounded-2xl border border-[#E7E2DA] bg-[#FAF8F5] p-3.5 dark:border-[#26303E] dark:bg-[#11161D]">
+                  <div className="flex items-center justify-between text-xs font-semibold">
+                    <span className="text-[#5C6672] dark:text-[#9AA5B4]">
+                      {uploadProgress.percent >= 100
+                        ? 'Saving & scanning audio…'
+                        : uploadProgress.total > 0
+                          ? `Uploading (${(uploadProgress.loaded / (1024 * 1024)).toFixed(1)} / ${(uploadProgress.total / (1024 * 1024)).toFixed(1)} MB)`
+                          : 'Starting upload…'}
+                    </span>
+                    <span className="font-mono-tabular text-[#F06423] dark:text-[#E07A3F]">
+                      {uploadProgress.percent}%
+                    </span>
+                  </div>
+                  <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#E7E2DA] dark:bg-[#26303E]">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#FF8C3B] to-[#FFB84D] transition-all duration-150"
+                      style={{ width: `${uploadProgress.percent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
 
               <button
                 type="submit"

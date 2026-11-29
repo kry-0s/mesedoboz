@@ -118,6 +118,29 @@
       }
       .banner.ok { border-color: #15803d; color: #86efac; }
       .banner.err { border-color: #b91c1c; color: #fca5a5; }
+      .progress-wrap {
+        display: none;
+        margin: 0 0 14px;
+        padding: 12px 14px;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+      }
+      .progress-track {
+        height: 10px;
+        width: 100%;
+        border-radius: 999px;
+        background: #26303e;
+        overflow: hidden;
+        margin-top: 8px;
+      }
+      .progress-fill {
+        height: 100%;
+        width: 0%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #ff8c3b, #ffb84d);
+        transition: width 120ms ease;
+      }
     </style>
   </head>
   <body>
@@ -175,6 +198,16 @@
                   <span id="coverLabel">Optional Cover Art</span>
                   <input id="coverInput" type="file" accept="image/*" hidden />
                 </label>
+              </div>
+            </div>
+
+            <div class="progress-wrap" id="uploadProgressWrap">
+              <div class="row" style="font-size:0.82rem;font-weight:600">
+                <span id="uploadProgressLabel">Uploading...</span>
+                <span id="uploadProgressPct" style="color:var(--accent);font-variant-numeric:tabular-nums">0%</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" id="uploadProgressBar"></div>
               </div>
             </div>
 
@@ -294,30 +327,71 @@
         kindSelect.style.display = isNew ? 'block' : 'none';
       });
 
-      document.getElementById('uploadForm').addEventListener('submit', async e => {
+      function fmtMb(bytes) {
+        return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+      }
+
+      document.getElementById('uploadForm').addEventListener('submit', e => {
         e.preventDefault();
         if (!stagedFiles.length) return showStatus('Select at least one audio file first.', false);
         const btn = document.getElementById('uploadBtn');
+        const wrap = document.getElementById('uploadProgressWrap');
+        const bar = document.getElementById('uploadProgressBar');
+        const pctEl = document.getElementById('uploadProgressPct');
+        const labelEl = document.getElementById('uploadProgressLabel');
+
         btn.disabled = true;
         btn.textContent = 'Uploading...';
-        try {
-          const fd = new FormData();
-          fd.append('collection_id', targetSelect.value);
-          fd.append('title', document.getElementById('titleInput').value);
-          fd.append('author', document.getElementById('authorInput').value);
-          fd.append('kind', kindSelect.value);
-          for (const f of stagedFiles) fd.append('audio_files', f);
-          if (coverInput.files[0]) fd.append('cover_file', coverInput.files[0]);
-          const res = await fetch('/api/upload', { method: 'POST', body: fd });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.detail || 'Upload failed');
-          location.reload();
-        } catch (err) {
-          showStatus(err.message, false);
-        } finally {
+        wrap.style.display = 'block';
+        bar.style.width = '0%';
+        pctEl.textContent = '0%';
+        labelEl.textContent = 'Starting upload...';
+
+        const fd = new FormData();
+        fd.append('collection_id', targetSelect.value);
+        fd.append('title', document.getElementById('titleInput').value);
+        fd.append('author', document.getElementById('authorInput').value);
+        fd.append('kind', kindSelect.value);
+        for (const f of stagedFiles) fd.append('audio_files', f);
+        if (coverInput.files[0]) fd.append('cover_file', coverInput.files[0]);
+
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/upload');
+
+        xhr.upload.addEventListener('progress', ev => {
+          if (!ev.lengthComputable) return;
+          const pct = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
+          bar.style.width = pct + '%';
+          pctEl.textContent = pct + '%';
+          labelEl.textContent = pct >= 100
+            ? 'Saving & scanning audio on Pi...'
+            : `Uploading (${fmtMb(ev.loaded)} / ${fmtMb(ev.total)})`;
+        });
+
+        xhr.addEventListener('load', () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText || '{}'); } catch {}
+          if (xhr.status >= 200 && xhr.status < 300) {
+            bar.style.width = '100%';
+            pctEl.textContent = '100%';
+            labelEl.textContent = 'Done!';
+            location.reload();
+          } else {
+            showStatus(data.detail || 'Upload failed', false);
+            wrap.style.display = 'none';
+            btn.disabled = false;
+            btn.textContent = 'Upload to StoryBox';
+          }
+        });
+
+        xhr.addEventListener('error', () => {
+          showStatus('Network error during upload.', false);
+          wrap.style.display = 'none';
           btn.disabled = false;
           btn.textContent = 'Upload to StoryBox';
-        }
+        });
+
+        xhr.send(fd);
       });
 
       document.getElementById('scanBtn').addEventListener('click', async () => {

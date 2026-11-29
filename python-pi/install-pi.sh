@@ -19,11 +19,14 @@ sudo dpkg --configure -a
 sudo apt-get update
 sudo apt-get install -y \
   python3-venv python3-dev python3-kivy python3-pil \
-  libmpv-dev mpv alsa-utils \
+  libmpv-dev mpv alsa-utils curl fonts-quicksand \
   libsdl2-2.0-0 libsdl2-image-2.0-0 libsdl2-mixer-2.0-0 libsdl2-ttf-2.0-0 \
   libdrm2 libgbm1 libgles2 libmtdev1 libevdev2 libinput10
 
-mkdir -p "$MEDIA_DIR" "$DATA_DIR"
+FONT_DIR="$APP_DIR/storybox/ui/fonts"
+mkdir -p "$MEDIA_DIR" "$DATA_DIR" "$FONT_DIR"
+curl -fsSL -o "$FONT_DIR/Fredoka-Bold.ttf" "https://github.com/google/fonts/raw/main/ofl/fredoka/Fredoka%5Bwdth%2Cwght%5D.ttf" || true
+curl -fsSL -o "$FONT_DIR/Nunito-Bold.ttf" "https://github.com/google/fonts/raw/main/ofl/nunito/Nunito%5Bwght%5D.ttf" || true
 
 python3 -m venv --system-site-packages "$VENV_DIR"
 "$VENV_DIR/bin/pip" install --upgrade pip
@@ -60,6 +63,7 @@ Environment=STORYBOX_MEDIA_DIR=$MEDIA_DIR
 Environment=STORYBOX_DATA_DIR=$DATA_DIR
 Environment=STORYBOX_PORT=8000
 Environment=STORYBOX_ROTATION=90
+Environment=KIVY_METRICS_DENSITY=1.65
 Environment=KIVY_GL_BACKEND=sdl2
 Environment=SDL_VIDEODRIVER=kmsdrm
 Environment=KIVY_NO_CONSOLELOG=1

@@ -42,7 +42,8 @@ class AudioEngine:
 
         player = mpv.MPV(**kwargs)
         settings = self.db.get_settings()
-        player.volume = min(settings["current_volume_percent"], settings["max_volume_percent"])
+        capped = min(settings["current_volume_percent"], settings["max_volume_percent"])
+        player.volume = 100 if hw.wm8960_detected else capped
 
         @player.event_callback("file-loaded")
         def _on_loaded(_event):
@@ -249,27 +250,27 @@ class AudioEngine:
     def set_volume(self, percent: int) -> dict:
         settings = self.db.update_settings(current_volume_percent=percent)
         capped = settings["current_volume_percent"]
-        if self._player is not None:
-            try:
-                self._player.volume = capped
-            except Exception:
-                pass
-        self.wm8960.sync_volume_and_routing(
+        hw = self.wm8960.sync_volume_and_routing(
             capped, settings["max_volume_percent"], settings["audio_output"]
         )
+        if self._player is not None:
+            try:
+                self._player.volume = 100 if hw.wm8960_detected else capped
+            except Exception:
+                pass
         self._notify()
         return settings
 
     def apply_settings(self, settings: dict) -> None:
         capped = min(settings["current_volume_percent"], settings["max_volume_percent"])
-        if self._player is not None:
-            try:
-                self._player.volume = capped
-            except Exception:
-                pass
-        self.wm8960.sync_volume_and_routing(
+        hw = self.wm8960.sync_volume_and_routing(
             capped, settings["max_volume_percent"], settings["audio_output"]
         )
+        if self._player is not None:
+            try:
+                self._player.volume = 100 if hw.wm8960_detected else capped
+            except Exception:
+                pass
         self._notify()
 
     def stop(self) -> None:

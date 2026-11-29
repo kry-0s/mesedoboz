@@ -71,26 +71,28 @@ class Wm8960Controller:
             return self.status
 
         card = str(self.status.card_index)
+        # WM8960 uses a -121dB..+6dB scale where <=55% is nearly silent; map 1..100% into 60..100%
+        hw_vol = 0 if safe_vol <= 0 else min(100, int(round(60 + (safe_vol * 0.40))))
         try:
             # Mainline wm8960-soundcard defaults Output Mixer PCM switches to OFF and Playback/Headphone/Speaker to 0
             for ctrl, val in (
                 ("Left Output Mixer PCM", "on"),
                 ("Right Output Mixer PCM", "on"),
                 ("Playback", "100%"),
-                ("Speaker DC", "3"),
-                ("Speaker AC", "3"),
+                ("Speaker DC", "5"),
+                ("Speaker AC", "5"),
             ):
                 subprocess.run(["amixer", "-c", card, "sset", ctrl, val], capture_output=True, timeout=2)
 
             if audio_output == "headphone":
-                subprocess.run(["amixer", "-c", card, "sset", "Headphone", f"{safe_vol}%"], capture_output=True, timeout=2)
+                subprocess.run(["amixer", "-c", card, "sset", "Headphone", f"{hw_vol}%"], capture_output=True, timeout=2)
                 subprocess.run(["amixer", "-c", card, "sset", "Speaker", "0%"], capture_output=True, timeout=2)
             elif audio_output == "speaker":
-                subprocess.run(["amixer", "-c", card, "sset", "Speaker", f"{safe_vol}%"], capture_output=True, timeout=2)
+                subprocess.run(["amixer", "-c", card, "sset", "Speaker", f"{hw_vol}%"], capture_output=True, timeout=2)
                 subprocess.run(["amixer", "-c", card, "sset", "Headphone", "0%"], capture_output=True, timeout=2)
             else:
-                subprocess.run(["amixer", "-c", card, "sset", "Headphone", f"{safe_vol}%"], capture_output=True, timeout=2)
-                subprocess.run(["amixer", "-c", card, "sset", "Speaker", f"{safe_vol}%"], capture_output=True, timeout=2)
+                subprocess.run(["amixer", "-c", card, "sset", "Headphone", f"{hw_vol}%"], capture_output=True, timeout=2)
+                subprocess.run(["amixer", "-c", card, "sset", "Speaker", f"{hw_vol}%"], capture_output=True, timeout=2)
             self.status.last_error = None
         except Exception as exc:
             self.status.last_error = str(exc)

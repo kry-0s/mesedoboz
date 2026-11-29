@@ -1,6 +1,9 @@
 import os
 import threading
 
+# Scale Kivy dp/sp for high-PPI 5-inch Touch Display 2 (1280x720 @ ~294 PPI)
+os.environ.setdefault("KIVY_METRICS_DENSITY", "1.65")
+
 # Configure Kivy BEFORE importing any kivy.core.window / App modules
 if os.environ.get("STORYBOX_WINDOWED") != "1":
     from kivy.config import Config

@@ -7,6 +7,7 @@ if os.environ.get("STORYBOX_WINDOWED") != "1":
 
     Config.set("graphics", "fullscreen", "auto")
     Config.set("graphics", "show_cursor", "0")
+    Config.set("graphics", "rotation", os.environ.get("STORYBOX_ROTATION", "90"))
     Config.set("input", "mouse", "mouse,disable_multitouch")
     Config.set("kivy", "exit_on_escape", "0")
 

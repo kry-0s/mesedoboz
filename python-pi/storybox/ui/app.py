@@ -462,22 +462,25 @@ class NowPlayingScreen(Screen):
         header.add_widget(self.chapters_btn)
         root.add_widget(header)
 
-        # Stage
-        self.stage = BoxLayout(orientation="vertical", padding=[dp(20), dp(8), dp(20), dp(20)], spacing=dp(14))
+        # Stage (side-by-side in landscape, stacked in portrait)
+        self.stage = BoxLayout(orientation="horizontal", padding=[dp(24), dp(12), dp(24), dp(20)], spacing=dp(24))
 
-        cover_wrap = BoxLayout(orientation="vertical", size_hint_y=0.48)
-        self.cover = RoundedImage(radius_dp=20, size_hint=(None, None), pos_hint={"center_x": 0.5, "center_y": 0.5})
-        cover_wrap.bind(size=self._resize_cover)
-        cover_wrap.add_widget(self.cover)
-        self.stage.add_widget(cover_wrap)
+        self.cover_wrap = BoxLayout(orientation="vertical", size_hint=(0.44, 1))
+        self.cover = RoundedImage(radius_dp=22, size_hint=(None, None), pos_hint={"center_x": 0.5, "center_y": 0.5})
+        self.cover_wrap.bind(size=self._resize_cover)
+        self.cover_wrap.add_widget(self.cover)
+        self.stage.add_widget(self.cover_wrap)
+
+        self.controls_col = BoxLayout(orientation="vertical", spacing=dp(12), size_hint=(0.56, 1))
+        self.controls_col.add_widget(Widget(size_hint_y=0.2))
 
         # Track Info
         self.track_title_lbl = Label(text="", color=THEME["text"], font_size="22sp", bold=True, halign="center", shorten=True, size_hint_y=None, height=dp(32))
         self.track_title_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
         self.author_lbl = Label(text="", color=THEME["muted"], font_size="14sp", halign="center", size_hint_y=None, height=dp(22))
         self.author_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
-        self.stage.add_widget(self.track_title_lbl)
-        self.stage.add_widget(self.author_lbl)
+        self.controls_col.add_widget(self.track_title_lbl)
+        self.controls_col.add_widget(self.author_lbl)
 
         # Scrubber
         scrub_box = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(62))
@@ -496,7 +499,7 @@ class NowPlayingScreen(Screen):
         time_row.add_widget(self.elapsed_lbl)
         time_row.add_widget(self.remain_lbl)
         scrub_box.add_widget(time_row)
-        self.stage.add_widget(scrub_box)
+        self.controls_col.add_widget(scrub_box)
 
         # 3-Button Toy-Box Transport Cluster (Prev / Play-Pause / Next)
         transport = BoxLayout(orientation="horizontal", spacing=dp(18), size_hint=(None, None), size=(dp(268), dp(84)), pos_hint={"center_x": 0.5})
@@ -512,7 +515,7 @@ class NowPlayingScreen(Screen):
         transport.add_widget(self.prev_btn)
         transport.add_widget(self.play_btn)
         transport.add_widget(self.next_btn)
-        self.stage.add_widget(transport)
+        self.controls_col.add_widget(transport)
 
         # Safe Volume Control
         vol_card = BoxLayout(orientation="vertical", padding=[dp(14), dp(10)], size_hint_y=None, height=dp(74))
@@ -544,13 +547,33 @@ class NowPlayingScreen(Screen):
         self.vol_slider = Slider(min=0, max=65, value=50, step=1, cursor_size=(dp(24), dp(24)))
         self.vol_slider.bind(value=self._on_volume_change)
         vol_card.add_widget(self.vol_slider)
-        self.stage.add_widget(vol_card)
+        self.controls_col.add_widget(vol_card)
+        self.controls_col.add_widget(Widget(size_hint_y=0.2))
 
+        self.stage.add_widget(self.controls_col)
         root.add_widget(self.stage)
         self.add_widget(root)
+        Window.bind(size=lambda *_a: self._update_layout())
+        self._update_layout()
+
+    def _update_layout(self) -> None:
+        orient = self.app_ref.db.get_settings().get("orientation", "auto")
+        is_landscape = orient == "landscape" or (orient == "auto" and Window.width > Window.height)
+        if is_landscape:
+            self.stage.orientation = "horizontal"
+            self.stage.padding = [dp(24), dp(10), dp(24), dp(18)]
+            self.stage.spacing = dp(24)
+            self.cover_wrap.size_hint = (0.44, 1)
+            self.controls_col.size_hint = (0.56, 1)
+        else:
+            self.stage.orientation = "vertical"
+            self.stage.padding = [dp(20), dp(8), dp(20), dp(20)]
+            self.stage.spacing = dp(12)
+            self.cover_wrap.size_hint = (1, 0.44)
+            self.controls_col.size_hint = (1, 0.56)
 
     def _resize_cover(self, inst, _val) -> None:
-        side = max(dp(120), min(inst.width * 0.72, inst.height * 0.94, dp(320)))
+        side = max(dp(120), min(inst.width * 0.86, inst.height * 0.88, dp(360)))
         self.cover.size = (side, side)
 
     def _on_scrub_down(self, slider, touch) -> bool:

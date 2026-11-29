@@ -42,6 +42,8 @@ sudo usermod -aG video,render,input,audio,tty "$USER_NAME" || true
 sudo systemctl set-default multi-user.target
 
 echo "Creating systemd auto-boot service (/etc/systemd/system/storybox-kiosk.service)..."
+sudo systemctl unmask storybox-kiosk.service 2>/dev/null || true
+sudo rm -f /etc/systemd/system/storybox-kiosk.service
 sudo tee /etc/systemd/system/storybox-kiosk.service >/dev/null <<EOF
 [Unit]
 Description=StoryBox Kid MP3 & Audiobook Player (Kivy + FastAPI)
@@ -57,6 +59,7 @@ WorkingDirectory=$APP_DIR
 Environment=STORYBOX_MEDIA_DIR=$MEDIA_DIR
 Environment=STORYBOX_DATA_DIR=$DATA_DIR
 Environment=STORYBOX_PORT=8000
+Environment=STORYBOX_ROTATION=90
 Environment=KIVY_GL_BACKEND=sdl2
 Environment=SDL_VIDEODRIVER=kmsdrm
 Environment=KIVY_NO_CONSOLELOG=1

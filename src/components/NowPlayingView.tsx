@@ -132,7 +132,7 @@ export function NowPlayingView({ onBack }: NowPlayingViewProps) {
             isPortraitForced ? 'w-full' : isLandscapeForced ? 'w-5/12' : 'w-full md:w-5/12'
           }`}
         >
-          <div className="relative w-full max-w-[300px] sm:max-w-[340px]">
+          <div className="relative w-full max-w-[min(100%,calc(100dvh-9rem))] md:max-w-[min(460px,calc(100dvh-9rem))]">
             {isPlaying && (
               <div
                 aria-hidden="true"

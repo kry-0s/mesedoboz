@@ -243,14 +243,13 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
                   }
                 }}
                 aria-label={headerButtonLabel}
-                className="font-display flex h-14 w-28 shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#FF8C3B] text-base font-bold text-[#1A130B] shadow-[0_5px_0_#C2520B] transition-all active:translate-y-[3px] active:shadow-[0_2px_0_#C2520B] sm:w-32"
+                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[#FF8C3B] text-[#1A130B] shadow-[0_5px_0_#C2520B] transition-all active:translate-y-[3px] active:shadow-[0_2px_0_#C2520B] sm:h-16 sm:w-16"
               >
                 {isHeaderPlaying ? (
-                  <Pause className="h-5 w-5 fill-current" />
+                  <Pause className="h-7 w-7 fill-current" />
                 ) : (
-                  <Play className="h-5 w-5 fill-current" />
+                  <Play className="ml-0.5 h-7 w-7 fill-current" />
                 )}
-                <span>{headerButtonLabel}</span>
               </button>
             </div>
           </div>

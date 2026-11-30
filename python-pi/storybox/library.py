@@ -197,6 +197,8 @@ class LibraryManager:
 
     def scan(self) -> List[Collection]:
         overrides = self.db.get_overrides()
+        track_cache = self.db.get_all_track_cache()
+        cache_updates = []
         found: List[Collection] = []
 
         folders = sorted([p for p in MEDIA_DIR.iterdir() if p.is_dir()], key=lambda p: natural_sort_key(p.name))
@@ -225,34 +227,69 @@ class LibraryManager:
                         cover_path = candidate
                         break
 
+            if cover_path is None:
+                for ext in (".jpg", ".png"):
+                    cached_cov = COVERS_DIR / f"{collection_id}-embedded{ext}"
+                    if cached_cov.exists():
+                        cover_path = cached_cov
+                        break
+
             tracks: List[Track] = []
             total_dur = 0.0
 
             for idx, audio_file in enumerate(audio_files):
-                track_id = hashlib.sha1(f"{collection_id}/{audio_file.name}".encode("utf-8")).hexdigest()[:12]
-                t_title = title_from_stem(audio_file.name)
-                t_num = idx + 1
-                t_dur = 0.0
+                rel_path = f"{collection_id}/{audio_file.name}"
+                track_id = hashlib.sha1(rel_path.encode("utf-8")).hexdigest()[:12]
+                stat = audio_file.stat()
+                cached = track_cache.get(rel_path)
 
-                try:
-                    meta = MutagenFile(str(audio_file), easy=True)
-                    if meta is not None:
-                        if meta.info and getattr(meta.info, "length", None):
-                            t_dur = float(meta.info.length)
-                        if meta.tags:
-                            if meta.tags.get("title"):
-                                t_title = str(meta.tags["title"][0])
-                            if meta.tags.get("tracknumber"):
-                                raw_num = str(meta.tags["tracknumber"][0]).split("/")[0]
-                                if raw_num.isdigit():
-                                    t_num = int(raw_num)
-                            if idx == 0:
-                                if not title and meta.tags.get("album"):
-                                    title = str(meta.tags["album"][0])
-                                if not author and (meta.tags.get("albumartist") or meta.tags.get("artist")):
-                                    author = str((meta.tags.get("albumartist") or meta.tags.get("artist"))[0])
-                except Exception:
-                    pass
+                if (
+                    cached is not None
+                    and int(cached["size_bytes"]) == stat.st_size
+                    and int(cached["mtime_ns"]) == stat.st_mtime_ns
+                ):
+                    t_title = str(cached["title"])
+                    t_num = int(cached["track_number"])
+                    t_dur = float(cached["duration_sec"])
+                    if idx == 0:
+                        if not title and cached["album"]:
+                            title = str(cached["album"])
+                        if not author and cached["artist"]:
+                            author = str(cached["artist"])
+                else:
+                    t_title = title_from_stem(audio_file.name)
+                    t_num = idx + 1
+                    t_dur = 0.0
+                    c_album = ""
+                    c_artist = ""
+
+                    try:
+                        meta = MutagenFile(str(audio_file), easy=True)
+                        if meta is not None:
+                            if meta.info and getattr(meta.info, "length", None):
+                                t_dur = float(meta.info.length)
+                            if meta.tags:
+                                if meta.tags.get("title"):
+                                    t_title = str(meta.tags["title"][0])
+                                if meta.tags.get("tracknumber"):
+                                    raw_num = str(meta.tags["tracknumber"][0]).split("/")[0]
+                                    if raw_num.isdigit():
+                                        t_num = int(raw_num)
+                                if meta.tags.get("album"):
+                                    c_album = str(meta.tags["album"][0])
+                                if meta.tags.get("albumartist") or meta.tags.get("artist"):
+                                    c_artist = str((meta.tags.get("albumartist") or meta.tags.get("artist"))[0])
+                                if idx == 0:
+                                    if not title and c_album:
+                                        title = c_album
+                                    if not author and c_artist:
+                                        author = c_artist
+                    except Exception:
+                        pass
+
+                    cache_updates.append(
+                        (rel_path, stat.st_size, stat.st_mtime_ns, t_title, t_num, t_dur, c_album, c_artist)
+                    )
 
                 if cover_path is None and idx == 0:
                     cover_path = _extract_embedded_cover(audio_file, collection_id)
@@ -286,6 +323,9 @@ class LibraryManager:
                     total_duration_sec=total_dur,
                 )
             )
+
+        if cache_updates:
+            self.db.upsert_track_cache_batch(cache_updates)
 
         self.collections = found
         return found

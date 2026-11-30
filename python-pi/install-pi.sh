@@ -3,7 +3,8 @@ set -euo pipefail
 
 # StoryBox Python (Kivy + FastAPI + mpv) Installer for Raspberry Pi OS Lite
 # Uses prebuilt Debian Bookworm packages (python3-kivy, python3-pil) so a 1 GB Pi 3B+
-# never compiles Kivy from source, and configures DRM/KMS fullscreen auto-boot on tty1.
+# never compiles Kivy from source, configures DRM/KMS fullscreen auto-boot on tty1,
+# and sets up a fast boot splash + quiet boot optimizations.
 
 APP_DIR="${STORYBOX_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 USER_NAME="${SUDO_USER:-$USER}"
@@ -19,11 +20,12 @@ sudo dpkg --configure -a
 sudo apt-get update
 sudo apt-get install -y \
   python3-venv python3-dev python3-kivy python3-pil \
-  libmpv-dev mpv alsa-utils curl fonts-quicksand \
+  libmpv-dev mpv alsa-utils curl fbi fonts-quicksand \
   libsdl2-2.0-0 libsdl2-image-2.0-0 libsdl2-mixer-2.0-0 libsdl2-ttf-2.0-0 \
   libdrm2 libgbm1 libgles2 libmtdev1 libevdev2 libinput10
 
 FONT_DIR="$APP_DIR/storybox/ui/fonts"
+SPLASH_PNG="$APP_DIR/storybox/ui/splash.png"
 mkdir -p "$MEDIA_DIR" "$DATA_DIR" "$FONT_DIR"
 curl -fsSL -o "$FONT_DIR/Fredoka-Bold.ttf" "https://github.com/google/fonts/raw/main/ofl/fredoka/Fredoka%5Bwdth%2Cwght%5D.ttf" || true
 curl -fsSL -o "$FONT_DIR/Nunito-Bold.ttf" "https://github.com/google/fonts/raw/main/ofl/nunito/Nunito%5Bwght%5D.ttf" || true
@@ -38,11 +40,54 @@ python3 -m venv --system-site-packages "$VENV_DIR"
   "mutagen>=1.47.0" \
   "python-mpv>=1.0.7"
 
+# Pre-generate framebuffer boot splash and precompile .pyc bytecode for faster startup
+"$VENV_DIR/bin/python" -m storybox.ui.make_splash
+"$VENV_DIR/bin/python" -m compileall -q "$APP_DIR/storybox" "$APP_DIR/main.py"
+
 # Grant display (DRM/KMS), touch (/dev/input), audio (WM8960), and tty1 permissions
 sudo usermod -aG video,render,input,audio,tty "$USER_NAME" || true
 
-# Ensure OS Lite stays in console target so nothing competes for DRM master
+# Ensure OS Lite stays in console target and does not block boot waiting on Wi-Fi
 sudo systemctl set-default multi-user.target
+sudo systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
+sudo systemctl disable systemd-networkd-wait-online.service 2>/dev/null || true
+sudo systemctl disable ModemManager.service 2>/dev/null || true
+
+# Enable quiet splash + skip bootloader delay/rainbow screen when /boot/firmware exists
+if [ -f /boot/firmware/config.txt ]; then
+  grep -q '^disable_splash=' /boot/firmware/config.txt || echo 'disable_splash=1' | sudo tee -a /boot/firmware/config.txt >/dev/null
+  grep -q '^boot_delay=' /boot/firmware/config.txt || echo 'boot_delay=0' | sudo tee -a /boot/firmware/config.txt >/dev/null
+fi
+if [ -f /boot/firmware/cmdline.txt ]; then
+  for opt in quiet splash loglevel=3 logo.nologo vt.global_cursor_default=0; do
+    if ! grep -qw "$opt" /boot/firmware/cmdline.txt; then
+      sudo sed -i "s/$/ $opt/" /boot/firmware/cmdline.txt
+    fi
+  done
+fi
+
+echo "Creating early boot splash service (/etc/systemd/system/storybox-splash.service)..."
+sudo systemctl unmask storybox-splash.service 2>/dev/null || true
+sudo rm -f /etc/systemd/system/storybox-splash.service
+sudo tee /etc/systemd/system/storybox-splash.service >/dev/null <<EOF
+[Unit]
+Description=StoryBox Early Framebuffer Boot Splash
+DefaultDependencies=no
+After=local-fs.target
+Before=basic.target storybox-kiosk.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+TTYPath=/dev/tty1
+StandardInput=tty
+StandardOutput=null
+StandardError=null
+ExecStart=/usr/bin/fbi -d /dev/fb0 -T 1 --noverbose -a $SPLASH_PNG
+
+[Install]
+WantedBy=sysinit.target
+EOF
 
 echo "Creating systemd auto-boot service (/etc/systemd/system/storybox-kiosk.service)..."
 sudo systemctl unmask storybox-kiosk.service 2>/dev/null || true
@@ -50,8 +95,7 @@ sudo rm -f /etc/systemd/system/storybox-kiosk.service
 sudo tee /etc/systemd/system/storybox-kiosk.service >/dev/null <<EOF
 [Unit]
 Description=StoryBox Kid MP3 & Audiobook Player (Kivy + FastAPI)
-After=systemd-user-sessions.target sound.target network.target
-Wants=network.target
+After=local-fs.target sound.target
 Conflicts=getty@tty1.service
 
 [Service]
@@ -71,6 +115,7 @@ TTYPath=/dev/tty1
 StandardInput=tty
 StandardOutput=journal
 StandardError=journal
+ExecStartPre=-/usr/bin/pkill -TERM -x fbi
 ExecStartPre=-/bin/sh -c 'setterm -blank 0 -powerdown 0 >/dev/tty1 2>/dev/null || true'
 ExecStart=$VENV_DIR/bin/python $APP_DIR/main.py
 Restart=always
@@ -81,9 +126,10 @@ WantedBy=multi-user.target
 EOF
 
 sudo systemctl daemon-reload
+sudo systemctl enable storybox-splash.service
 sudo systemctl enable storybox-kiosk.service
 sudo systemctl restart storybox-kiosk.service
 
 echo ""
-echo "Done! StoryBox is running and will auto-boot on tty1 at power-on."
+echo "Done! StoryBox is running with fast boot + splash screen."
 echo "Parent Wi-Fi portal: http://$(hostname).local:8000/parent"

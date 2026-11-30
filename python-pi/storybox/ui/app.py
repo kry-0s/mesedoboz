@@ -1,13 +1,27 @@
+from __future__ import annotations
+
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
-from kivy.graphics import Color, Ellipse, Line, RoundedRectangle
+from kivy.graphics import (
+    Color,
+    Ellipse,
+    Line,
+    Rectangle,
+    RoundedRectangle,
+    StencilPop,
+    StencilPush,
+    StencilUnUse,
+    StencilUse,
+    Triangle,
+)
 from kivy.metrics import dp
 from kivy.properties import NumericProperty
+from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -15,15 +29,16 @@ from kivy.uix.gridlayout import GridLayout
 from kivy.uix.image import Image
 from kivy.uix.label import Label
 from kivy.uix.modalview import ModalView
-from kivy.uix.screenmanager import Screen, ScreenManager, SlideTransition
+from kivy.uix.screenmanager import FadeTransition, Screen, ScreenManager, SlideTransition
 from kivy.uix.scrollview import ScrollView
-from kivy.uix.stencilview import StencilView
 from kivy.uix.widget import Widget
 
-from ..audio import AudioEngine
 from ..config import THEME, TILE_THEMES
 from ..db import StoryBoxDB
-from ..library import Collection, LibraryManager
+
+if TYPE_CHECKING:
+    from ..audio import AudioEngine
+    from ..library import Collection, LibraryManager
 
 
 def _pick_font(*candidates: Path) -> str:
@@ -235,8 +250,103 @@ class StorySlider(Widget):
         return super().on_touch_up(touch)
 
 
-class RoundedImage(StencilView):
-    """Square cover artwork clipped to rounded corners."""
+class VectorIcon(Widget):
+    """Crisp vector-drawn icon widget that never depends on font glyphs."""
+
+    def __init__(self, kind: str = "play", color=THEME["text"], icon_size_dp: float = 24, **kwargs) -> None:
+        super().__init__(size_hint=(None, None), size=(dp(icon_size_dp), dp(icon_size_dp)), **kwargs)
+        self.kind = kind
+        self.icon_color = color
+        self.bind(pos=self._redraw, size=self._redraw)
+        self._redraw()
+
+    def set_kind(self, kind: str, color=None) -> None:
+        changed = self.kind != kind or (color is not None and self.icon_color != color)
+        self.kind = kind
+        if color is not None:
+            self.icon_color = color
+        if changed:
+            self._redraw()
+
+    def _redraw(self, *_args) -> None:
+        self.canvas.clear()
+        cx, cy = self.center_x, self.center_y
+        s = min(self.width, self.height)
+        if s <= 1:
+            return
+        with self.canvas:
+            Color(*self.icon_color)
+            k = self.kind
+            if k == "play":
+                r = s * 0.36
+                ox = cx + r * 0.14
+                Triangle(points=[ox - r * 0.78, cy - r * 0.92, ox - r * 0.78, cy + r * 0.92, ox + r * 0.95, cy])
+            elif k == "pause":
+                bw = max(dp(3), s * 0.22)
+                bh = s * 0.68
+                gap = s * 0.14
+                rad = [max(dp(1.5), bw * 0.35)]
+                RoundedRectangle(pos=(cx - gap * 0.5 - bw, cy - bh * 0.5), size=(bw, bh), radius=rad)
+                RoundedRectangle(pos=(cx + gap * 0.5, cy - bh * 0.5), size=(bw, bh), radius=rad)
+            elif k == "prev":
+                bw = max(dp(2.5), s * 0.14)
+                bh = s * 0.62
+                bar_x = cx - s * 0.30
+                RoundedRectangle(pos=(bar_x, cy - bh * 0.5), size=(bw, bh), radius=[bw * 0.4])
+                tx_right = cx + s * 0.32
+                tx_left = bar_x + bw + s * 0.05
+                ty = s * 0.32
+                Triangle(points=[tx_right, cy - ty, tx_right, cy + ty, tx_left, cy])
+            elif k == "next":
+                bw = max(dp(2.5), s * 0.14)
+                bh = s * 0.62
+                bar_x = cx + s * 0.30 - bw
+                RoundedRectangle(pos=(bar_x, cy - bh * 0.5), size=(bw, bh), radius=[bw * 0.4])
+                tx_left = cx - s * 0.32
+                tx_right = bar_x - s * 0.05
+                ty = s * 0.32
+                Triangle(points=[tx_left, cy - ty, tx_left, cy + ty, tx_right, cy])
+            elif k == "back":
+                d = s * 0.24
+                Line(points=[cx + d * 0.55, cy + d, cx - d * 0.55, cy, cx + d * 0.55, cy - d], width=max(dp(1.8), s * 0.11), cap="round", joint="round")
+            elif k == "chapters":
+                bh = max(dp(2.2), s * 0.11)
+                dot_s = bh * 1.25
+                x_dot = cx - s * 0.34
+                x_bar = x_dot + dot_s + s * 0.10
+                bar_w = s * 0.48
+                for offset in (s * 0.24, 0.0, -s * 0.24):
+                    RoundedRectangle(pos=(x_dot, cy + offset - dot_s * 0.5), size=(dot_s, dot_s), radius=[dot_s * 0.45])
+                    RoundedRectangle(pos=(x_bar, cy + offset - bh * 0.5), size=(bar_w, bh), radius=[bh * 0.45])
+            elif k in ("volume", "volume_low", "mute"):
+                # Speaker cone on left
+                body_w = s * 0.16
+                body_h = s * 0.28
+                bx = cx - s * 0.34
+                RoundedRectangle(pos=(bx, cy - body_h * 0.5), size=(body_w, body_h), radius=[dp(1.5)])
+                cone_x1 = bx + body_w * 0.65
+                cone_x2 = cx - s * 0.02
+                Triangle(points=[cone_x1, cy - body_h * 0.5, cone_x1, cy + body_h * 0.5, cone_x2, cy + s * 0.34])
+                Triangle(points=[cone_x1, cy - body_h * 0.5, cone_x2, cy + s * 0.34, cone_x2, cy - s * 0.34])
+                lw = max(dp(1.6), s * 0.085)
+                if k == "mute":
+                    ax1, ax2 = cx + s * 0.08, cx + s * 0.34
+                    ay = s * 0.14
+                    Line(points=[ax1, cy - ay, ax2, cy + ay], width=lw, cap="round")
+                    Line(points=[ax1, cy + ay, ax2, cy - ay], width=lw, cap="round")
+                else:
+                    Line(ellipse=(cx - s * 0.04, cy - s * 0.18, s * 0.26, s * 0.36, 35, 145), width=lw, cap="round")
+                    if k == "volume":
+                        Line(ellipse=(cx + s * 0.01, cy - s * 0.30, s * 0.38, s * 0.60, 35, 145), width=lw, cap="round")
+            elif k == "close":
+                d = s * 0.24
+                lw = max(dp(1.8), s * 0.11)
+                Line(points=[cx - d, cy - d, cx + d, cy + d], width=lw, cap="round")
+                Line(points=[cx - d, cy + d, cx + d, cy - d], width=lw, cap="round")
+
+
+class RoundedImage(Widget):
+    """Square cover artwork clipped cleanly to rounded corners via explicit stencil."""
 
     def __init__(self, source: str = "", radius_dp: float = 16, **kwargs) -> None:
         super().__init__(**kwargs)
@@ -247,18 +357,29 @@ class RoundedImage(StencilView):
         else:
             self.img.allow_stretch = True
             self.img.keep_ratio = False
-        self.add_widget(self.img)
 
         with self.canvas.before:
-            self._stencil_color = Color(1, 1, 1, 1)
+            StencilPush()
             self._stencil_rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(radius_dp)])
+            StencilUse()
+
+        self.add_widget(self.img)
+
+        with self.canvas.after:
+            StencilUnUse()
+            self._unstencil_rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(radius_dp)])
+            StencilPop()
 
         self.bind(pos=self._sync, size=self._sync)
 
     def _sync(self, *_args) -> None:
+        rad = [dp(self.radius_dp)]
         self._stencil_rect.pos = self.pos
         self._stencil_rect.size = self.size
-        self._stencil_rect.radius = [dp(self.radius_dp)]
+        self._stencil_rect.radius = rad
+        self._unstencil_rect.pos = self.pos
+        self._unstencil_rect.size = self.size
+        self._unstencil_rect.radius = rad
         self.img.pos = self.pos
         self.img.size = self.size
 
@@ -268,26 +389,36 @@ class RoundedImage(StencilView):
             self.img.reload()
 
 
-class RoundedButton(Button):
+class RoundedButton(ButtonBehavior, BoxLayout):
+    """Tactile 3D push-button supporting a vector icon, optional label, or both."""
+
     def __init__(
         self,
+        text: str = "",
+        icon: Optional[str] = None,
+        icon_size_dp: float = 24,
+        icon_color=None,
         bg_color=THEME["surface_alt"],
         text_color=THEME["text"],
         border_color=THEME["border"],
         lip_color=THEME["lip"],
         radius_dp: float = 16,
+        font_name: Optional[str] = None,
+        font_size: str = "15sp",
+        bold: bool = True,
+        halign: str = "center",
+        padding=None,
+        spacing_dp: float = 6,
         **kwargs,
     ) -> None:
-        kwargs.setdefault("font_name", FONT_DISPLAY)
-        super().__init__(**kwargs)
-        self.background_normal = ""
-        self.background_down = ""
-        self.background_color = (0, 0, 0, 0)
-        self.color = text_color
+        if padding is None:
+            padding = [dp(10), 0] if text else 0
+        super().__init__(orientation="horizontal", padding=padding, spacing=dp(spacing_dp), **kwargs)
         self._bg_color = bg_color
         self._border_color = border_color
         self._lip_color = lip_color
         self._radius_dp = radius_dp
+        self._text_color = text_color
 
         with self.canvas.before:
             self._lip_instr = Color(*lip_color)
@@ -297,18 +428,66 @@ class RoundedButton(Button):
             self._border_instr = Color(*(border_color if border_color else (0, 0, 0, 0)))
             self._border_line = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(radius_dp)), width=1.4)
 
-        self.bind(pos=self._redraw, size=self._redraw, state=self._on_state)
+        self.icon_widget: Optional[VectorIcon] = None
+        self.label_widget: Optional[Label] = None
+
+        if icon and not text:
+            self.add_widget(Widget())
+        if icon:
+            self.icon_widget = VectorIcon(
+                kind=icon,
+                color=icon_color if icon_color is not None else text_color,
+                icon_size_dp=icon_size_dp,
+                pos_hint={"center_y": 0.5},
+            )
+            self.add_widget(self.icon_widget)
+        if text:
+            self.label_widget = Label(
+                text=text,
+                font_name=font_name or FONT_DISPLAY,
+                color=text_color,
+                font_size=font_size,
+                bold=bold,
+                halign=halign,
+                valign="middle",
+                shorten=True,
+                shorten_from="right",
+            )
+            self.label_widget.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+            self.add_widget(self.label_widget)
+        if icon and not text:
+            self.add_widget(Widget())
+
+        self.bind(pos=self._redraw, size=self._redraw, state=self._on_state, disabled=self._on_state)
+
+    @property
+    def text(self) -> str:
+        return self.label_widget.text if self.label_widget else ""
+
+    @text.setter
+    def text(self, val: str) -> None:
+        if self.label_widget:
+            self.label_widget.text = val
+
+    def set_icon(self, kind: str, color=None) -> None:
+        if self.icon_widget:
+            self.icon_widget.set_kind(kind, color=color)
 
     def _on_state(self, *_args) -> None:
         r, g, b, a = self._bg_color
-        if self.state == "down":
-            self._color_instr.rgba = (max(0, r - 0.06), max(0, g - 0.06), max(0, b - 0.06), a)
+        if self.disabled:
+            self._color_instr.rgba = (r, g, b, a * 0.45)
+            self.opacity = 0.48
         else:
-            self._color_instr.rgba = (r, g, b, a)
+            self.opacity = 1.0
+            if self.state == "down":
+                self._color_instr.rgba = (max(0, r - 0.06), max(0, g - 0.06), max(0, b - 0.06), a)
+            else:
+                self._color_instr.rgba = (r, g, b, a)
         self._redraw()
 
     def _redraw(self, *_args) -> None:
-        offset_y = -dp(2) if self.state == "down" else 0
+        offset_y = -dp(2) if (self.state == "down" and not self.disabled) else 0
         self._lip_rect.pos = (self.x, self.y - dp(4))
         self._lip_rect.size = self.size
         self._rect.pos = (self.x, self.y + offset_y)
@@ -493,16 +672,15 @@ class ShelfScreen(Screen):
         self.header_card.add_widget(self.header_info_btn)
 
         self.resume_btn = RoundedButton(
-            text="Resume",
+            icon="play",
+            icon_size_dp=26,
             bg_color=THEME["accent"],
             text_color=THEME["accent_text"],
             border_color=None,
             lip_color=THEME["accent_lip"],
             radius_dp=16,
-            bold=True,
-            font_size="15sp",
             size_hint=(None, None),
-            size=(dp(106), dp(52)),
+            size=(dp(60), dp(60)),
             pos_hint={"center_y": 0.5},
         )
         self.resume_btn.bind(on_release=lambda *_a: self._toggle_resume_action())
@@ -605,22 +783,22 @@ class ShelfScreen(Screen):
             if is_playing:
                 self.resume_kicker.text = "Now Playing"
                 self.resume_sub.text = f"{unit} {self.app_ref.audio.active_track_index + 1} · {fmt_clock(self.app_ref.audio.position_sec)}"
-                self.resume_btn.text = "Pause"
+                self.resume_btn.set_icon("pause")
                 self._header_pct = self._collection_pct(resume_col, bookmarks)
             elif is_active:
                 self.resume_kicker.text = "Continue Listening"
                 self.resume_sub.text = f"{unit} {self.app_ref.audio.active_track_index + 1} · {fmt_clock(self.app_ref.audio.position_sec)} paused"
-                self.resume_btn.text = "Resume"
+                self.resume_btn.set_icon("play")
                 self._header_pct = self._collection_pct(resume_col, bookmarks)
             elif bm and not bm["completed"]:
                 self.resume_kicker.text = "Continue Listening"
                 self.resume_sub.text = f"{unit} {bm['track_index'] + 1} · {fmt_clock(bm['position_sec'])} saved"
-                self.resume_btn.text = "Resume"
+                self.resume_btn.set_icon("play")
                 self._header_pct = self._collection_pct(resume_col, bookmarks)
             else:
                 self.resume_kicker.text = "Up Next"
                 self.resume_sub.text = f"{resume_col.author} · {fmt_summary(resume_col.total_duration_sec)}"
-                self.resume_btn.text = "Play"
+                self.resume_btn.set_icon("play")
                 self._header_pct = 0.0
 
             self.header_bar.opacity = 1 if self._header_pct > 0 else 0
@@ -658,6 +836,8 @@ class NowPlayingScreen(Screen):
         header = BoxLayout(orientation="horizontal", padding=[dp(14), dp(10)], spacing=dp(10), size_hint_y=None, height=dp(64))
         self.back_btn = RoundedButton(
             text="Back",
+            icon="back",
+            icon_size_dp=18,
             bg_color=THEME["surface"],
             text_color=THEME["text"],
             border_color=THEME["border"],
@@ -666,7 +846,9 @@ class NowPlayingScreen(Screen):
             bold=True,
             font_size="14sp",
             size_hint=(None, None),
-            size=(dp(88), dp(44)),
+            size=(dp(94), dp(44)),
+            padding=[dp(10), 0],
+            spacing_dp=4,
         )
         self.back_btn.bind(on_release=lambda *_a: self.app_ref.go_home())
         header.add_widget(self.back_btn)
@@ -682,6 +864,9 @@ class NowPlayingScreen(Screen):
 
         self.chapters_btn = RoundedButton(
             text="Chapters",
+            icon="chapters",
+            icon_size_dp=18,
+            icon_color=THEME["accent"],
             bg_color=THEME["surface"],
             text_color=THEME["text"],
             border_color=THEME["border"],
@@ -690,18 +875,20 @@ class NowPlayingScreen(Screen):
             bold=True,
             font_size="14sp",
             size_hint=(None, None),
-            size=(dp(102), dp(44)),
+            size=(dp(120), dp(44)),
+            padding=[dp(10), 0],
+            spacing_dp=6,
         )
         self.chapters_btn.bind(on_release=lambda *_a: self._open_chapters_modal())
         header.add_widget(self.chapters_btn)
         root.add_widget(header)
 
         # Stage (side-by-side in landscape, stacked in portrait)
-        self.stage = BoxLayout(orientation="horizontal", padding=[dp(22), dp(8), dp(22), dp(16)], spacing=dp(22))
+        self.stage = BoxLayout(orientation="horizontal", padding=[dp(20), dp(4), dp(20), dp(12)], spacing=dp(20))
 
-        # Framed Cover Art with Playing Halo
-        self.cover_wrap = BoxLayout(orientation="vertical", size_hint=(0.44, 1))
-        self.cover_frame = BoxLayout(padding=dp(8), size_hint=(None, None), pos_hint={"center_x": 0.5, "center_y": 0.5})
+        # Framed Cover Art with Playing Halo (centered and sized to fill vertical stage space)
+        self.cover_wrap = AnchorLayout(anchor_x="center", anchor_y="center", size_hint=(0.48, 1))
+        self.cover_frame = BoxLayout(padding=dp(8), size_hint=(None, None))
         with self.cover_frame.canvas.before:
             self._halo_color = Color(1.0, 0.55, 0.23, 0.0)
             self._halo_rect = RoundedRectangle(pos=self.cover_frame.pos, size=self.cover_frame.size, radius=[dp(30)])
@@ -719,7 +906,7 @@ class NowPlayingScreen(Screen):
         self.cover_wrap.add_widget(self.cover_frame)
         self.stage.add_widget(self.cover_wrap)
 
-        self.controls_col = BoxLayout(orientation="vertical", spacing=dp(10), size_hint=(0.56, 1))
+        self.controls_col = BoxLayout(orientation="vertical", spacing=dp(10), size_hint=(0.52, 1))
         self.controls_col.add_widget(Widget(size_hint_y=0.15))
 
         # Track Info
@@ -749,15 +936,45 @@ class NowPlayingScreen(Screen):
         scrub_box.add_widget(time_row)
         self.controls_col.add_widget(scrub_box)
 
-        # 3-Button Toy-Box Transport Cluster (Prev / Play-Pause / Next)
-        transport = BoxLayout(orientation="horizontal", spacing=dp(16), size_hint=(None, None), size=(dp(248), dp(76)), pos_hint={"center_x": 0.5})
-        self.prev_btn = RoundedButton(text="Prev", bg_color=THEME["surface_alt"], border_color=THEME["border"], lip_color=THEME["lip"], radius_dp=16, bold=True, font_size="15sp", size_hint=(None, None), size=(dp(66), dp(58)), pos_hint={"center_y": 0.5})
+        # 3-Button Toy-Box Transport Cluster (Icon-only Prev / Play-Pause / Next)
+        transport = BoxLayout(orientation="horizontal", spacing=dp(18), size_hint=(None, None), size=(dp(248), dp(78)), pos_hint={"center_x": 0.5})
+        self.prev_btn = RoundedButton(
+            icon="prev",
+            icon_size_dp=24,
+            bg_color=THEME["surface_alt"],
+            border_color=THEME["border"],
+            lip_color=THEME["lip"],
+            radius_dp=16,
+            size_hint=(None, None),
+            size=(dp(64), dp(60)),
+            pos_hint={"center_y": 0.5},
+        )
         self.prev_btn.bind(on_release=lambda *_a: self.app_ref.audio.prev_track())
 
-        self.play_btn = RoundedButton(text="Pause", bg_color=THEME["accent"], text_color=THEME["accent_text"], border_color=None, lip_color=THEME["accent_lip"], radius_dp=22, bold=True, font_size="18sp", size_hint=(None, None), size=(dp(84), dp(76)))
+        self.play_btn = RoundedButton(
+            icon="pause",
+            icon_size_dp=34,
+            bg_color=THEME["accent"],
+            text_color=THEME["accent_text"],
+            border_color=None,
+            lip_color=THEME["accent_lip"],
+            radius_dp=22,
+            size_hint=(None, None),
+            size=(dp(84), dp(78)),
+        )
         self.play_btn.bind(on_release=lambda *_a: self.app_ref.audio.toggle_play())
 
-        self.next_btn = RoundedButton(text="Next", bg_color=THEME["surface_alt"], border_color=THEME["border"], lip_color=THEME["lip"], radius_dp=16, bold=True, font_size="15sp", size_hint=(None, None), size=(dp(66), dp(58)), pos_hint={"center_y": 0.5})
+        self.next_btn = RoundedButton(
+            icon="next",
+            icon_size_dp=24,
+            bg_color=THEME["surface_alt"],
+            border_color=THEME["border"],
+            lip_color=THEME["lip"],
+            radius_dp=16,
+            size_hint=(None, None),
+            size=(dp(64), dp(60)),
+            pos_hint={"center_y": 0.5},
+        )
         self.next_btn.bind(on_release=lambda *_a: self.app_ref.audio.next_track())
 
         transport.add_widget(self.prev_btn)
@@ -766,7 +983,7 @@ class NowPlayingScreen(Screen):
         self.controls_col.add_widget(transport)
 
         # Cozy Safe Volume Card
-        vol_card = BoxLayout(orientation="vertical", padding=[dp(14), dp(8)], size_hint_y=None, height=dp(68))
+        vol_card = BoxLayout(orientation="vertical", padding=[dp(12), dp(8)], spacing=dp(4), size_hint_y=None, height=dp(74))
         with vol_card.canvas.before:
             Color(*THEME["lip"])
             vol_card._lip = RoundedRectangle(pos=(vol_card.x, vol_card.y - dp(4)), size=vol_card.size, radius=[dp(18)])
@@ -787,21 +1004,36 @@ class NowPlayingScreen(Screen):
             ),
         )
 
-        vol_top = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(18))
-        self.vol_cap_lbl = Label(text="Safe volume cap: 100%", font_name=FONT_BODY, color=THEME["muted"], font_size="12sp", halign="left")
-        self.vol_cap_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
-        self.vol_val_lbl = Label(text="100%", font_name=FONT_DISPLAY, color=THEME["text"], font_size="13sp", bold=True, halign="right")
-        self.vol_val_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
-        vol_top.add_widget(self.vol_cap_lbl)
-        vol_top.add_widget(self.vol_val_lbl)
-        vol_card.add_widget(vol_top)
-
+        vol_row = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(40))
+        self.vol_mute_btn = RoundedButton(
+            icon="volume",
+            icon_size_dp=20,
+            icon_color=(45 / 255, 212 / 255, 191 / 255, 1),
+            bg_color=THEME["bg"],
+            border_color=THEME["border"],
+            lip_color=THEME["lip"],
+            radius_dp=12,
+            size_hint=(None, None),
+            size=(dp(40), dp(40)),
+        )
+        self.vol_mute_btn.bind(on_release=lambda *_a: self._toggle_mute())
         self.vol_slider = StorySlider(
             fill_color=(45 / 255, 212 / 255, 191 / 255, 1),
             on_live_change=self._on_volume_change,
             on_drag_end=self._on_volume_change,
+            pos_hint={"center_y": 0.5},
         )
-        vol_card.add_widget(self.vol_slider)
+        self.vol_val_lbl = Label(text="100%", font_name=FONT_DISPLAY, color=THEME["text"], font_size="14sp", bold=True, halign="right", size_hint_x=None, width=dp(44))
+        self.vol_val_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        vol_row.add_widget(self.vol_mute_btn)
+        vol_row.add_widget(self.vol_slider)
+        vol_row.add_widget(self.vol_val_lbl)
+        vol_card.add_widget(vol_row)
+
+        self.vol_cap_lbl = Label(text="Safe volume cap: 100%", font_name=FONT_BODY, color=THEME["muted"], font_size="11.5sp", halign="left", size_hint_y=None, height=dp(16))
+        self.vol_cap_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        vol_card.add_widget(self.vol_cap_lbl)
+
         self.controls_col.add_widget(vol_card)
         self.controls_col.add_widget(Widget(size_hint_y=0.15))
 
@@ -825,19 +1057,21 @@ class NowPlayingScreen(Screen):
         is_landscape = orient == "landscape" or (orient == "auto" and Window.width > Window.height)
         if is_landscape:
             self.stage.orientation = "horizontal"
-            self.stage.padding = [dp(22), dp(8), dp(22), dp(16)]
-            self.stage.spacing = dp(22)
-            self.cover_wrap.size_hint = (0.44, 1)
-            self.controls_col.size_hint = (0.56, 1)
+            self.stage.padding = [dp(20), dp(4), dp(20), dp(12)]
+            self.stage.spacing = dp(20)
+            self.cover_wrap.size_hint = (0.48, 1)
+            self.controls_col.size_hint = (0.52, 1)
         else:
             self.stage.orientation = "vertical"
             self.stage.padding = [dp(18), dp(8), dp(18), dp(18)]
             self.stage.spacing = dp(10)
-            self.cover_wrap.size_hint = (1, 0.42)
-            self.controls_col.size_hint = (1, 0.58)
+            self.cover_wrap.size_hint = (1, 0.44)
+            self.controls_col.size_hint = (1, 0.56)
 
     def _resize_cover(self, inst, _val) -> None:
-        side = max(dp(120), min(inst.width * 0.88, inst.height * 0.90, dp(340)))
+        avail_w = max(dp(120), inst.width - dp(8))
+        avail_h = max(dp(120), inst.height - dp(10))
+        side = min(avail_w, avail_h)
         self.cover_frame.size = (side, side)
 
     def _on_scrub_live(self, value: float) -> None:
@@ -850,10 +1084,26 @@ class NowPlayingScreen(Screen):
         self._scrubbing = False
         self.app_ref.audio.seek_to(value)
 
+    def _toggle_mute(self) -> None:
+        settings = self.app_ref.db.get_settings()
+        max_vol = settings["max_volume_percent"]
+        cur_vol = min(settings["current_volume_percent"], max_vol)
+        next_vol = min(60, max_vol) if cur_vol == 0 else 0
+        self.app_ref.audio.set_volume(next_vol)
+
     def _on_volume_change(self, value: float) -> None:
         val = int(round(value))
         self.vol_val_lbl.text = f"{val}%"
+        self._sync_vol_icon(val)
         self.app_ref.audio.set_volume(val)
+
+    def _sync_vol_icon(self, vol: int) -> None:
+        if vol <= 0:
+            self.vol_mute_btn.set_icon("mute", color=THEME["accent"])
+        elif vol < 35:
+            self.vol_mute_btn.set_icon("volume_low", color=THEME["gold"])
+        else:
+            self.vol_mute_btn.set_icon("volume", color=(45 / 255, 212 / 255, 191 / 255, 1))
 
     def _open_chapters_modal(self) -> None:
         col = self.app_ref.audio.active_collection
@@ -874,7 +1124,7 @@ class NowPlayingScreen(Screen):
         top = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(46))
         lbl = Label(text="Chapters" if col.kind == "audiobook" else "Tracks", font_name=FONT_DISPLAY, color=THEME["text"], font_size="18sp", bold=True, halign="left")
         lbl.bind(size=lambda i, v: setattr(i, "text_size", v))
-        close_btn = RoundedButton(text="Close", bg_color=THEME["bg"], border_color=THEME["border"], lip_color=THEME["lip"], radius_dp=12, size_hint=(None, None), size=(dp(84), dp(40)))
+        close_btn = RoundedButton(icon="close", icon_size_dp=18, bg_color=THEME["bg"], border_color=THEME["border"], lip_color=THEME["lip"], radius_dp=12, size_hint=(None, None), size=(dp(44), dp(42)))
         close_btn.bind(on_release=lambda *_a: modal.dismiss())
         top.add_widget(lbl)
         top.add_widget(close_btn)
@@ -916,6 +1166,7 @@ class NowPlayingScreen(Screen):
         self.col_title_lbl.text = col.title
         unit = "Chapter" if col.kind == "audiobook" else "Track"
         self.chapter_counter_lbl.text = f"{unit} {audio.active_track_index + 1} of {len(col.tracks)}"
+        self.chapters_btn.text = "Chapters" if col.kind == "audiobook" else "Tracks"
         self.chapters_btn.opacity = 1 if len(col.tracks) > 1 else 0
         self.chapters_btn.disabled = len(col.tracks) <= 1
 
@@ -931,7 +1182,7 @@ class NowPlayingScreen(Screen):
             self.elapsed_lbl.text = fmt_clock(audio.position_sec)
             self.remain_lbl.text = f"-{fmt_clock(max(0.0, dur - audio.position_sec))}"
 
-        self.play_btn.text = "Pause" if audio.is_playing else "Play"
+        self.play_btn.set_icon("pause" if audio.is_playing else "play")
         self.prev_btn.disabled = audio.active_track_index == 0 and audio.position_sec <= 4.0
         self.next_btn.disabled = audio.active_track_index + 1 >= len(col.tracks)
 
@@ -939,32 +1190,127 @@ class NowPlayingScreen(Screen):
         cur_vol = min(settings["current_volume_percent"], max_vol)
         self.vol_cap_lbl.text = f"Safe volume cap: {max_vol}%"
         self.vol_val_lbl.text = f"{cur_vol}%"
+        self._sync_vol_icon(cur_vol)
         self.vol_slider.max = max_vol
         if not self.vol_slider._dragging and int(round(self.vol_slider.value)) != cur_vol:
             self.vol_slider.value = cur_vol
 
 
+class SplashScreen(Screen):
+    """Lightweight Starlight splash shown immediately while audio & library finish loading."""
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        root = BoxLayout(orientation="vertical", padding=dp(24), spacing=dp(12))
+        draw_starlight_bg(root)
+
+        root.add_widget(Widget(size_hint_y=1))
+
+        crest = Widget(size_hint=(None, None), size=(dp(88), dp(88)), pos_hint={"center_x": 0.5})
+        with crest.canvas:
+            Color(1.0, 0.55, 0.23, 0.22)
+            crest._glow = Ellipse(pos=crest.pos, size=(dp(116), dp(116)))
+            Color(*THEME["surface"])
+            crest._ring = Ellipse(pos=crest.pos, size=(dp(88), dp(88)))
+            Color(*THEME["accent"])
+            crest._core = Ellipse(pos=crest.pos, size=(dp(62), dp(62)))
+            Color(*THEME["gold"])
+            crest._star = Ellipse(pos=crest.pos, size=(dp(26), dp(26)))
+
+        def _sync_crest(inst, _val) -> None:
+            crest._glow.pos = (inst.center_x - dp(58), inst.center_y - dp(58))
+            crest._ring.pos = (inst.center_x - dp(44), inst.center_y - dp(44))
+            crest._core.pos = (inst.center_x - dp(31), inst.center_y - dp(31))
+            crest._star.pos = (inst.center_x - dp(13), inst.center_y - dp(13))
+
+        crest.bind(pos=_sync_crest, size=_sync_crest)
+        root.add_widget(crest)
+
+        title = Label(
+            text="StoryBox",
+            font_name=FONT_DISPLAY,
+            color=THEME["text"],
+            font_size="32sp",
+            bold=True,
+            halign="center",
+            size_hint_y=None,
+            height=dp(42),
+        )
+        title.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        root.add_widget(title)
+
+        sub_row = BoxLayout(orientation="horizontal", spacing=dp(8), size_hint=(None, None), size=(dp(220), dp(24)), pos_hint={"center_x": 0.5})
+        wave = SoundWaveBars(bar_color=THEME["gold"], pos_hint={"center_y": 0.5})
+        sub = Label(
+            text="Waking up your stories...",
+            font_name=FONT_BODY,
+            color=THEME["muted"],
+            font_size="14sp",
+            halign="center",
+        )
+        sub.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        sub_row.add_widget(wave)
+        sub_row.add_widget(sub)
+        root.add_widget(sub_row)
+
+        root.add_widget(Widget(size_hint_y=1))
+        self.add_widget(root)
+
+
 class StoryBoxApp(App):
-    def __init__(self, db: StoryBoxDB, library: LibraryManager, audio: AudioEngine, **kwargs) -> None:
+    def __init__(
+        self,
+        db: StoryBoxDB,
+        library: Optional[LibraryManager] = None,
+        audio: Optional[AudioEngine] = None,
+        on_ui_ready: Optional[Callable[[], None]] = None,
+        **kwargs,
+    ) -> None:
         super().__init__(**kwargs)
         self.db = db
         self.library = library
         self.audio = audio
+        self._on_ui_ready = on_ui_ready
         self.sm: Optional[ScreenManager] = None
+        self.splash_screen: Optional[SplashScreen] = None
         self.shelf_screen: Optional[ShelfScreen] = None
         self.player_screen: Optional[NowPlayingScreen] = None
 
     def build(self):
         self.title = "StoryBox"
-        self.sm = ScreenManager(transition=SlideTransition(duration=0.18))
+        self.sm = ScreenManager(transition=FadeTransition(duration=0.22))
+        if self.library is not None and self.audio is not None:
+            self._mount_main_screens()
+            self.sm.current = "shelf"
+        else:
+            self.splash_screen = SplashScreen(name="splash")
+            self.sm.add_widget(self.splash_screen)
+            self.sm.current = "splash"
+            if self._on_ui_ready:
+                Clock.schedule_once(lambda _dt: self._on_ui_ready(), 0.02)
+        return self.sm
+
+    def _mount_main_screens(self) -> None:
+        if not self.sm or self.shelf_screen is not None:
+            return
         self.shelf_screen = ShelfScreen(self, name="shelf")
         self.player_screen = NowPlayingScreen(self, name="player")
         self.sm.add_widget(self.shelf_screen)
         self.sm.add_widget(self.player_screen)
-
-        self.audio.set_listener(self.schedule_refresh)
+        if self.audio is not None:
+            self.audio.set_listener(self.schedule_refresh)
         self.refresh_all()
-        return self.sm
+
+    def finish_boot(self, library: LibraryManager, audio: AudioEngine) -> None:
+        def _apply(_dt: float) -> None:
+            self.library = library
+            self.audio = audio
+            self._mount_main_screens()
+            if self.sm:
+                self.sm.current = "shelf"
+                self.sm.transition = SlideTransition(duration=0.18)
+
+        Clock.schedule_once(_apply, 0)
 
     def schedule_refresh(self) -> None:
         Clock.schedule_once(lambda _dt: self.refresh_all(), 0)
@@ -976,6 +1322,8 @@ class StoryBoxApp(App):
             self.player_screen.refresh()
 
     def open_collection(self, collection: Collection) -> None:
+        if not self.audio:
+            return
         self.audio.play_collection(collection)
         if self.sm and self.player_screen:
             self.sm.transition.direction = "left"
@@ -989,4 +1337,5 @@ class StoryBoxApp(App):
             self.shelf_screen.refresh()
 
     def on_stop(self) -> None:
-        self.audio.shutdown()
+        if self.audio:
+            self.audio.shutdown()

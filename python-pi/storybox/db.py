@@ -2,7 +2,7 @@ import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .config import DATA_DIR, DB_PATH
 
@@ -49,6 +49,16 @@ class StoryBoxDB:
                     position_sec REAL NOT NULL DEFAULT 0,
                     completed INTEGER NOT NULL DEFAULT 0,
                     updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS track_cache (
+                    rel_path TEXT PRIMARY KEY,
+                    size_bytes INTEGER NOT NULL,
+                    mtime_ns INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    track_number INTEGER NOT NULL,
+                    duration_sec REAL NOT NULL,
+                    album TEXT NOT NULL DEFAULT '',
+                    artist TEXT NOT NULL DEFAULT ''
                 );
                 """
             )
@@ -135,9 +145,37 @@ class StoryBoxDB:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM collection_overrides WHERE collection_id = ?", (collection_id,))
             conn.execute("DELETE FROM bookmarks WHERE collection_id = ?", (collection_id,))
+            conn.execute("DELETE FROM track_cache WHERE rel_path LIKE ?", (f"{collection_id}/%",))
         settings = self.get_settings()
         if settings.get("last_played_collection_id") == collection_id:
             self.update_settings(last_played_collection_id=None)
+
+    def get_all_track_cache(self) -> Dict[str, Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT * FROM track_cache").fetchall()
+        return {row["rel_path"]: dict(row) for row in rows}
+
+    def upsert_track_cache_batch(
+        self, rows: List[Tuple[str, int, int, str, int, float, str, str]]
+    ) -> None:
+        if not rows:
+            return
+        with self._lock, self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO track_cache (rel_path, size_bytes, mtime_ns, title, track_number, duration_sec, album, artist)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(rel_path) DO UPDATE SET
+                    size_bytes = excluded.size_bytes,
+                    mtime_ns = excluded.mtime_ns,
+                    title = excluded.title,
+                    track_number = excluded.track_number,
+                    duration_sec = excluded.duration_sec,
+                    album = excluded.album,
+                    artist = excluded.artist
+                """,
+                rows,
+            )
 
     def get_bookmarks(self) -> Dict[str, Dict[str, Any]]:
         with self._lock, self._connect() as conn:

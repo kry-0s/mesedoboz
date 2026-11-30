@@ -723,7 +723,13 @@ class ShelfScreen(Screen):
 
         # Scrollable Cover-Art Grid
         self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(4))
-        self.grid = GridLayout(cols=3, spacing=dp(14), padding=[dp(14), dp(8), dp(14), dp(22)], size_hint_y=None)
+        self.grid = GridLayout(
+            cols=3,
+            spacing=dp(14),
+            padding=[dp(14), dp(8), dp(14), dp(22)],
+            size_hint_y=None,
+            col_force_default=True,
+        )
         self.grid.bind(minimum_height=self.grid.setter("height"))
         self.scroll.add_widget(self.grid)
         root.add_widget(self.scroll)
@@ -733,6 +739,7 @@ class ShelfScreen(Screen):
         self._tiles: dict[str, CollectionTile] = {}
         self._rendered_sig = None
         Window.bind(size=lambda *_a: self._update_cols())
+        self.grid.bind(width=lambda *_a: self._update_cols())
 
     def _sync_header_bar(self, *_args) -> None:
         self._hbar_bg.pos = self.header_bar.pos
@@ -741,7 +748,9 @@ class ShelfScreen(Screen):
         self._hbar_fill.size = (self.header_bar.width * (self._header_pct / 100.0), self.header_bar.height)
 
     def _row_height(self) -> float:
-        return max(dp(140), Window.height * 0.40)
+        header_h = self.header_wrap.height if self.header_wrap.opacity > 0 else 0
+        avail = max(dp(200), Window.height - header_h - dp(22))
+        return max(dp(140), avail / 1.5)
 
     def _update_cols(self) -> None:
         orient = self.app_ref.db.get_settings().get("orientation", "auto")
@@ -754,6 +763,9 @@ class ShelfScreen(Screen):
         cols = min(3, cols)
         if self.grid.cols != cols:
             self.grid.cols = cols
+        grid_w = self.grid.width if self.grid.width > dp(100) else Window.width
+        avail_w = max(dp(160), grid_w - dp(28) - (cols - 1) * dp(14))
+        self.grid.col_default_width = avail_w / cols
         row_h = self._row_height()
         for child in self.grid.children:
             child.height = row_h
@@ -790,7 +802,6 @@ class ShelfScreen(Screen):
         return min(98.0, max(4.0, (elapsed / max(1.0, total)) * 100.0))
 
     def refresh(self) -> None:
-        self._update_cols()
         collections = self.app_ref.library.collections
         bookmarks = self.app_ref.db.get_bookmarks()
         settings = self.app_ref.db.get_settings()
@@ -849,6 +860,7 @@ class ShelfScreen(Screen):
             self.header_wrap.height = 0
             self.header_wrap.opacity = 0
 
+        self._update_cols()
         sig = tuple(col.id for col in collections)
         if sig != self._rendered_sig:
             self._rendered_sig = sig

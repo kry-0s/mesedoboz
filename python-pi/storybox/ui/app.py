@@ -749,8 +749,8 @@ class ShelfScreen(Screen):
 
     def _row_height(self) -> float:
         header_h = self.header_wrap.height if self.header_wrap.opacity > 0 else 0
-        avail = max(dp(200), Window.height - header_h - dp(22))
-        return max(dp(140), avail / 1.5)
+        avail = max(dp(180), Window.height - header_h - dp(22))
+        return max(dp(160), avail)
 
     def _update_cols(self) -> None:
         orient = self.app_ref.db.get_settings().get("orientation", "auto")

@@ -263,7 +263,7 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
             {[1, 2, 3, 4, 5, 6].map((n) => (
               <div
                 key={n}
-                className="h-[calc((100dvh-9rem)/1.5)] min-h-[190px] animate-pulse rounded-[26px] border-2 border-[#EAD8C0] bg-[#FFF2DF] dark:border-[#343E6E] dark:bg-[#1E2442]"
+                className="h-[calc(100dvh-9.5rem)] min-h-[240px] animate-pulse rounded-[26px] border-2 border-[#EAD8C0] bg-[#FFF2DF] dark:border-[#343E6E] dark:bg-[#1E2442]"
               />
             ))}
           </div>
@@ -315,7 +315,7 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
                       key={col.id}
                       type="button"
                       onClick={() => handleOpenCollection(col)}
-                      className={`group flex h-[calc((100dvh-9rem)/1.5)] min-h-[190px] flex-col overflow-hidden rounded-[26px] border-2 p-2.5 text-left transition-all active:translate-y-[4px] active:shadow-[0_2px_0_#0B0D1D] ${
+                      className={`group flex h-[calc(100dvh-9.5rem)] min-h-[240px] flex-col overflow-hidden rounded-[26px] border-2 p-2.5 text-left transition-all active:translate-y-[4px] active:shadow-[0_2px_0_#0B0D1D] ${
                         theme.card
                       } ${
                         isCurrent

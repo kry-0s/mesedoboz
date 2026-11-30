@@ -1,4 +1,5 @@
 import hashlib
+import io
 import math
 import re
 import shutil
@@ -9,7 +10,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from mutagen import File as MutagenFile
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 from .config import AUDIO_EXTENSIONS, COVERS_DIR, COVER_FILENAMES, MEDIA_DIR
 from .db import StoryBoxDB
@@ -109,6 +110,29 @@ def _ensure_placeholder_cover(collection_id: str, title: str) -> Path:
     return out
 
 
+def _ensure_fast_cover(source_path: Path, collection_id: str) -> Path:
+    """Downscale oversized cover art once to <=384px for fast VideoCore IV GPU uploads."""
+    try:
+        if source_path.parent == COVERS_DIR and (
+            source_path.name.endswith("-generated.png") or source_path.name.endswith("-thumb.jpg")
+        ):
+            return source_path
+        COVERS_DIR.mkdir(parents=True, exist_ok=True)
+        thumb = safe_resolve_under(COVERS_DIR, f"{collection_id}-thumb.jpg")
+        src_stat = source_path.stat()
+        if thumb.exists() and thumb.stat().st_mtime >= src_stat.st_mtime:
+            return thumb
+        with Image.open(source_path) as im:
+            if max(im.size) <= 420 and source_path.suffix.lower() in (".jpg", ".jpeg", ".png"):
+                return source_path
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            im.thumbnail((384, 384), Image.Resampling.LANCZOS)
+            im.save(thumb, format="JPEG", quality=88, optimize=True)
+            return thumb
+    except Exception:
+        return source_path
+
+
 def _extract_embedded_cover(audio_path: Path, collection_id: str) -> Optional[Path]:
     try:
         audio = MutagenFile(str(audio_path))
@@ -116,16 +140,12 @@ def _extract_embedded_cover(audio_path: Path, collection_id: str) -> Optional[Pa
             return None
 
         raw_bytes: Optional[bytes] = None
-        ext = ".jpg"
 
         # ID3 (MP3)
         if hasattr(audio, "tags") and audio.tags:
             for key in audio.tags.keys():
                 if str(key).startswith("APIC"):
-                    pic = audio.tags[key]
-                    raw_bytes = pic.data
-                    if "png" in getattr(pic, "mime", "").lower():
-                        ext = ".png"
+                    raw_bytes = audio.tags[key].data
                     break
             # MP4 / M4B
             if raw_bytes is None and "covr" in audio.tags:
@@ -134,17 +154,17 @@ def _extract_embedded_cover(audio_path: Path, collection_id: str) -> Optional[Pa
                     raw_bytes = bytes(covers[0])
 
         if raw_bytes is None and hasattr(audio, "pictures") and audio.pictures:
-            pic = audio.pictures[0]
-            raw_bytes = pic.data
-            if "png" in getattr(pic, "mime", "").lower():
-                ext = ".png"
+            raw_bytes = audio.pictures[0].data
 
         if not raw_bytes:
             return None
 
         COVERS_DIR.mkdir(parents=True, exist_ok=True)
-        out = safe_resolve_under(COVERS_DIR, f"{collection_id}-embedded{ext}")
-        out.write_bytes(raw_bytes)
+        out = safe_resolve_under(COVERS_DIR, f"{collection_id}-embedded.jpg")
+        with Image.open(io.BytesIO(raw_bytes)) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            im.thumbnail((384, 384), Image.Resampling.LANCZOS)
+            im.save(out, format="JPEG", quality=88, optimize=True)
         return out
     except Exception:
         return None
@@ -310,6 +330,8 @@ class LibraryManager:
             resolved_title = title or title_from_stem(collection_id)
             if cover_path is None:
                 cover_path = _ensure_placeholder_cover(collection_id, resolved_title)
+            else:
+                cover_path = _ensure_fast_cover(cover_path, collection_id)
 
             found.append(
                 Collection(

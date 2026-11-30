@@ -2,8 +2,10 @@ import { useState } from 'react';
 import {
   ChevronLeft,
   ListMusic,
+  Minus,
   Pause,
   Play,
+  Plus,
   SkipBack,
   SkipForward,
   Volume1,
@@ -81,14 +83,13 @@ export function NowPlayingView({ onBack }: NowPlayingViewProps) {
           type="button"
           onClick={onBack}
           aria-label="Back to main shelf"
-          className="font-display flex h-13 items-center gap-1.5 rounded-2xl border-2 border-[#EAD8C0] bg-[#FFFFFF] px-4 text-base font-bold text-[#1F2238] shadow-[0_4px_0_#DFCBB0] transition-all active:translate-y-[2px] active:shadow-[0_2px_0_#DFCBB0] dark:border-[#343E6E] dark:bg-[#1E2442] dark:text-[#FFFDF7] dark:shadow-[0_4px_0_#0A0D1C] dark:active:shadow-[0_2px_0_#0A0D1C]"
+          className="flex h-15 w-15 shrink-0 items-center justify-center rounded-2xl border-2 border-[#EAD8C0] bg-[#FFFFFF] text-[#1F2238] shadow-[0_5px_0_#DFCBB0] transition-all active:translate-y-[2px] active:shadow-[0_2px_0_#DFCBB0] sm:h-16 sm:w-16 dark:border-[#343E6E] dark:bg-[#1E2442] dark:text-[#FFFDF7] dark:shadow-[0_5px_0_#0A0D1C] dark:active:shadow-[0_2px_0_#0A0D1C]"
         >
-          <ChevronLeft className="h-5 w-5" />
-          <span className="whitespace-nowrap">Back</span>
+          <ChevronLeft className="h-8 w-8 stroke-[2.6]" />
         </button>
 
         <div className="min-w-0 flex-1 text-center">
-          <p className="font-display truncate text-base font-bold tracking-wide text-[#1F2238] dark:text-[#FFFDF7]">
+          <p className="font-display truncate text-base font-bold tracking-wide text-[#1F2238] sm:text-lg dark:text-[#FFFDF7]">
             {activeCollection.title}
           </p>
           <p className="font-mono-tabular truncate text-xs font-semibold text-[#646982] dark:text-[#B4BEE0]">
@@ -102,16 +103,13 @@ export function NowPlayingView({ onBack }: NowPlayingViewProps) {
             <button
               type="button"
               onClick={() => setShowChapters(true)}
-              aria-label="Show chapters"
-              className="font-display flex h-13 items-center gap-2 rounded-2xl border-2 border-[#EAD8C0] bg-[#FFFFFF] px-3.5 text-sm font-bold text-[#1F2238] shadow-[0_4px_0_#DFCBB0] transition-all active:translate-y-[2px] active:shadow-[0_2px_0_#DFCBB0] dark:border-[#343E6E] dark:bg-[#1E2442] dark:text-[#FFFDF7] dark:shadow-[0_4px_0_#0A0D1C] dark:active:shadow-[0_2px_0_#0A0D1C]"
+              aria-label={activeCollection.kind === 'audiobook' ? 'Show chapters' : 'Show tracks'}
+              className="flex h-15 w-15 shrink-0 items-center justify-center rounded-2xl border-2 border-[#EAD8C0] bg-[#FFFFFF] text-[#1F2238] shadow-[0_5px_0_#DFCBB0] transition-all active:translate-y-[2px] active:shadow-[0_2px_0_#DFCBB0] sm:h-16 sm:w-16 dark:border-[#343E6E] dark:bg-[#1E2442] dark:text-[#FFFDF7] dark:shadow-[0_5px_0_#0A0D1C] dark:active:shadow-[0_2px_0_#0A0D1C]"
             >
-              <ListMusic className="h-5 w-5 text-[#FF8C3B]" />
-              <span className="hidden sm:inline">
-                {activeCollection.kind === 'audiobook' ? 'Chapters' : 'Tracks'}
-              </span>
+              <ListMusic className="h-7 w-7 text-[#FF8C3B]" />
             </button>
           ) : (
-            <div className="w-13" aria-hidden="true" />
+            <div className="w-15 sm:w-16" aria-hidden="true" />
           )}
         </div>
       </header>
@@ -224,46 +222,58 @@ export function NowPlayingView({ onBack }: NowPlayingViewProps) {
             </button>
           </div>
 
-          {/* Cozy Safe Volume Card */}
+          {/* Cozy Safe Volume Card (+/- 5% Step Buttons) */}
           <div className="rounded-[24px] border-2 border-[#EAD8C0] bg-[#FFFFFF] px-4 py-3.5 shadow-[0_5px_0_#DFCBB0] dark:border-[#343E6E] dark:bg-[#1E2442] dark:shadow-[0_5px_0_#0A0D1C]">
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => setVolume(cappedVolume === 0 ? Math.min(40, settings.maxVolumePercent) : 0)}
-                aria-label={cappedVolume === 0 ? 'Unmute' : 'Mute'}
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-2 border-[#EAD8C0] bg-[#FFF8EE] text-[#1F2238] transition-transform active:scale-95 dark:border-[#3C487D] dark:bg-[#14182E] dark:text-[#FFFDF7]"
+                onClick={() => setVolume(Math.max(0, cappedVolume - 5))}
+                disabled={cappedVolume <= 0}
+                aria-label="Decrease volume by 5%"
+                className="flex h-13 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-[#EAD8C0] bg-[#FFF8EE] text-[#1F2238] shadow-[0_4px_0_#DFCBB0] transition-all active:translate-y-[2px] active:shadow-[0_2px_0_#DFCBB0] disabled:opacity-40 disabled:active:translate-y-0 dark:border-[#3C487D] dark:bg-[#232B4E] dark:text-[#FFFDF7] dark:shadow-[0_4px_0_#0A0D1C] dark:active:shadow-[0_2px_0_#0A0D1C]"
               >
-                {cappedVolume === 0 ? (
-                  <VolumeX className="h-5 w-5 text-[#FF8C3B]" />
-                ) : cappedVolume < 35 ? (
-                  <Volume1 className="h-5 w-5 text-[#FFB84D]" />
-                ) : (
-                  <Volume2 className="h-5 w-5 text-[#2DD4BF]" />
-                )}
+                <Minus className="h-6 w-6 stroke-[2.75]" />
               </button>
 
-              <div className="flex-1">
-                <input
-                  type="range"
-                  aria-label="Volume"
-                  min={0}
-                  max={settings.maxVolumePercent}
-                  step={1}
-                  value={cappedVolume}
-                  onChange={(e) => setVolume(Number(e.target.value))}
-                  style={{
-                    background: `linear-gradient(to right, #2DD4BF 0%, #FFB84D ${volumeFillPercent}%, rgba(129, 140, 248, 0.25) ${volumeFillPercent}%)`,
-                  }}
-                  className="storybox-slider h-4 w-full rounded-full"
-                />
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setVolume(cappedVolume === 0 ? Math.min(40, settings.maxVolumePercent) : 0)}
+                    aria-label={cappedVolume === 0 ? 'Unmute' : 'Mute'}
+                    className="inline-flex items-center gap-2 text-xs font-bold text-[#646982] transition-opacity active:opacity-75 dark:text-[#B4BEE0]"
+                  >
+                    {cappedVolume === 0 ? (
+                      <VolumeX className="h-5 w-5 text-[#FF8C3B]" />
+                    ) : cappedVolume < 35 ? (
+                      <Volume1 className="h-5 w-5 text-[#FFB84D]" />
+                    ) : (
+                      <Volume2 className="h-5 w-5 text-[#2DD4BF]" />
+                    )}
+                    <span>Safe cap: {settings.maxVolumePercent}%</span>
+                  </button>
+                  <span className="font-mono-tabular text-base font-bold text-[#1F2238] dark:text-[#FFFDF7]">
+                    {cappedVolume}%
+                  </span>
+                </div>
+
+                <div className="h-3 w-full overflow-hidden rounded-full bg-[#F2E6D5] dark:bg-[#13172B]">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#2DD4BF] to-[#FFB84D] transition-all duration-150"
+                    style={{ width: `${volumeFillPercent}%` }}
+                  />
+                </div>
               </div>
 
-              <span className="font-mono-tabular w-12 text-right text-sm font-bold text-[#1F2238] dark:text-[#FFFDF7]">
-                {cappedVolume}%
-              </span>
-            </div>
-            <div className="mt-1.5 text-xs font-bold text-[#646982] dark:text-[#B4BEE0]">
-              <span>Safe volume cap: {settings.maxVolumePercent}%</span>
+              <button
+                type="button"
+                onClick={() => setVolume(Math.min(settings.maxVolumePercent, cappedVolume + 5))}
+                disabled={cappedVolume >= settings.maxVolumePercent}
+                aria-label="Increase volume by 5%"
+                className="flex h-13 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-[#EAD8C0] bg-[#FFF8EE] text-[#1F2238] shadow-[0_4px_0_#DFCBB0] transition-all active:translate-y-[2px] active:shadow-[0_2px_0_#DFCBB0] disabled:opacity-40 disabled:active:translate-y-0 dark:border-[#3C487D] dark:bg-[#232B4E] dark:text-[#FFFDF7] dark:shadow-[0_4px_0_#0A0D1C] dark:active:shadow-[0_2px_0_#0A0D1C]"
+              >
+                <Plus className="h-6 w-6 stroke-[2.75]" />
+              </button>
             </div>
           </div>
         </div>

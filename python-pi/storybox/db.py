@@ -20,16 +20,17 @@ class StoryBoxDB:
         self.db_path = db_path
         self._lock = threading.Lock()
         DATA_DIR.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA synchronous=NORMAL")
+        self._settings_cache: Optional[Dict[str, Any]] = None
+        self._bookmarks_cache: Optional[Dict[str, Dict[str, Any]]] = None
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        return conn
-
     def _init_schema(self) -> None:
-        with self._lock, self._connect() as conn:
-            conn.executescript(
+        with self._lock, self._conn:
+            self._conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS settings (
                     key TEXT PRIMARY KEY,
@@ -63,26 +64,29 @@ class StoryBoxDB:
                 """
             )
             for k, v in DEFAULT_SETTINGS.items():
-                conn.execute(
+                self._conn.execute(
                     "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
                     (k, "" if v is None else str(v)),
                 )
 
     def get_settings(self) -> Dict[str, Any]:
-        with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT key, value FROM settings").fetchall()
-        raw = {row["key"]: row["value"] for row in rows}
-        max_vol = int(raw.get("max_volume_percent") or DEFAULT_SETTINGS["max_volume_percent"])
-        cur_vol = int(raw.get("current_volume_percent") or DEFAULT_SETTINGS["current_volume_percent"])
-        cur_vol = max(0, min(cur_vol, max_vol))
-        last_id = raw.get("last_played_collection_id") or None
-        return {
-            "max_volume_percent": max(10, min(100, max_vol)),
-            "current_volume_percent": cur_vol,
-            "audio_output": raw.get("audio_output") or "auto",
-            "orientation": raw.get("orientation") or "auto",
-            "last_played_collection_id": last_id,
-        }
+        with self._lock:
+            if self._settings_cache is not None:
+                return dict(self._settings_cache)
+            rows = self._conn.execute("SELECT key, value FROM settings").fetchall()
+            raw = {row["key"]: row["value"] for row in rows}
+            max_vol = int(raw.get("max_volume_percent") or DEFAULT_SETTINGS["max_volume_percent"])
+            cur_vol = int(raw.get("current_volume_percent") or DEFAULT_SETTINGS["current_volume_percent"])
+            cur_vol = max(0, min(cur_vol, max_vol))
+            last_id = raw.get("last_played_collection_id") or None
+            self._settings_cache = {
+                "max_volume_percent": max(10, min(100, max_vol)),
+                "current_volume_percent": cur_vol,
+                "audio_output": raw.get("audio_output") or "auto",
+                "orientation": raw.get("orientation") or "auto",
+                "last_played_collection_id": last_id,
+            }
+            return dict(self._settings_cache)
 
     def update_settings(self, **patch: Any) -> Dict[str, Any]:
         current = self.get_settings()
@@ -100,18 +104,19 @@ class StoryBoxDB:
         if "last_played_collection_id" in patch:
             current["last_played_collection_id"] = patch["last_played_collection_id"]
 
-        with self._lock, self._connect() as conn:
+        with self._lock, self._conn:
             for k, v in current.items():
-                conn.execute(
+                self._conn.execute(
                     "INSERT INTO settings (key, value) VALUES (?, ?) "
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                     (k, "" if v is None else str(v)),
                 )
+            self._settings_cache = dict(current)
         return current
 
     def get_overrides(self) -> Dict[str, Dict[str, Any]]:
-        with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT * FROM collection_overrides").fetchall()
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM collection_overrides").fetchall()
         return {row["collection_id"]: dict(row) for row in rows}
 
     def upsert_override(
@@ -127,8 +132,8 @@ class StoryBoxDB:
         next_author = author if author is not None else existing.get("author")
         next_kind = kind if kind in ("audiobook", "music") else (existing.get("kind") or "audiobook")
         next_cover = cover_path if cover_path is not None else existing.get("cover_path")
-        with self._lock, self._connect() as conn:
-            conn.execute(
+        with self._lock, self._conn:
+            self._conn.execute(
                 """
                 INSERT INTO collection_overrides (collection_id, title, author, kind, cover_path)
                 VALUES (?, ?, ?, ?, ?)
@@ -142,17 +147,19 @@ class StoryBoxDB:
             )
 
     def delete_collection_records(self, collection_id: str) -> None:
-        with self._lock, self._connect() as conn:
-            conn.execute("DELETE FROM collection_overrides WHERE collection_id = ?", (collection_id,))
-            conn.execute("DELETE FROM bookmarks WHERE collection_id = ?", (collection_id,))
-            conn.execute("DELETE FROM track_cache WHERE rel_path LIKE ?", (f"{collection_id}/%",))
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM collection_overrides WHERE collection_id = ?", (collection_id,))
+            self._conn.execute("DELETE FROM bookmarks WHERE collection_id = ?", (collection_id,))
+            self._conn.execute("DELETE FROM track_cache WHERE rel_path LIKE ?", (f"{collection_id}/%",))
+            if self._bookmarks_cache is not None:
+                self._bookmarks_cache.pop(collection_id, None)
         settings = self.get_settings()
         if settings.get("last_played_collection_id") == collection_id:
             self.update_settings(last_played_collection_id=None)
 
     def get_all_track_cache(self) -> Dict[str, Dict[str, Any]]:
-        with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT * FROM track_cache").fetchall()
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM track_cache").fetchall()
         return {row["rel_path"]: dict(row) for row in rows}
 
     def upsert_track_cache_batch(
@@ -160,8 +167,8 @@ class StoryBoxDB:
     ) -> None:
         if not rows:
             return
-        with self._lock, self._connect() as conn:
-            conn.executemany(
+        with self._lock, self._conn:
+            self._conn.executemany(
                 """
                 INSERT INTO track_cache (rel_path, size_bytes, mtime_ns, title, track_number, duration_sec, album, artist)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -178,19 +185,22 @@ class StoryBoxDB:
             )
 
     def get_bookmarks(self) -> Dict[str, Dict[str, Any]]:
-        with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT * FROM bookmarks").fetchall()
-        return {
-            row["collection_id"]: {
-                "collection_id": row["collection_id"],
-                "track_id": row["track_id"],
-                "track_index": int(row["track_index"]),
-                "position_sec": float(row["position_sec"]),
-                "completed": bool(row["completed"]),
-                "updated_at": row["updated_at"],
+        with self._lock:
+            if self._bookmarks_cache is not None:
+                return {k: dict(v) for k, v in self._bookmarks_cache.items()}
+            rows = self._conn.execute("SELECT * FROM bookmarks").fetchall()
+            self._bookmarks_cache = {
+                row["collection_id"]: {
+                    "collection_id": row["collection_id"],
+                    "track_id": row["track_id"],
+                    "track_index": int(row["track_index"]),
+                    "position_sec": float(row["position_sec"]),
+                    "completed": bool(row["completed"]),
+                    "updated_at": row["updated_at"],
+                }
+                for row in rows
             }
-            for row in rows
-        }
+            return {k: dict(v) for k, v in self._bookmarks_cache.items()}
 
     def save_bookmark(
         self,
@@ -201,8 +211,10 @@ class StoryBoxDB:
         completed: bool = False,
     ) -> None:
         now = datetime.now(timezone.utc).isoformat()
-        with self._lock, self._connect() as conn:
-            conn.execute(
+        idx = max(0, track_index)
+        pos = max(0.0, position_sec)
+        with self._lock, self._conn:
+            self._conn.execute(
                 """
                 INSERT INTO bookmarks (collection_id, track_id, track_index, position_sec, completed, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -213,17 +225,30 @@ class StoryBoxDB:
                     completed = excluded.completed,
                     updated_at = excluded.updated_at
                 """,
-                (collection_id, track_id, max(0, track_index), max(0.0, position_sec), int(completed), now),
+                (collection_id, track_id, idx, pos, int(completed), now),
             )
-            conn.execute(
+            self._conn.execute(
                 "INSERT INTO settings (key, value) VALUES ('last_played_collection_id', ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (collection_id,),
             )
+            if self._bookmarks_cache is not None:
+                self._bookmarks_cache[collection_id] = {
+                    "collection_id": collection_id,
+                    "track_id": track_id,
+                    "track_index": idx,
+                    "position_sec": pos,
+                    "completed": bool(completed),
+                    "updated_at": now,
+                }
+            if self._settings_cache is not None:
+                self._settings_cache["last_played_collection_id"] = collection_id
 
     def clear_bookmark(self, collection_id: str) -> None:
-        with self._lock, self._connect() as conn:
-            conn.execute("DELETE FROM bookmarks WHERE collection_id = ?", (collection_id,))
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM bookmarks WHERE collection_id = ?", (collection_id,))
+            if self._bookmarks_cache is not None:
+                self._bookmarks_cache.pop(collection_id, None)
         settings = self.get_settings()
         if settings.get("last_played_collection_id") == collection_id:
             self.update_settings(last_played_collection_id=None)

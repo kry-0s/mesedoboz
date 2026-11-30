@@ -117,8 +117,8 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
     settings.kioskOrientation === 'portrait'
       ? 'grid-cols-2'
       : settings.kioskOrientation === 'landscape'
-        ? 'grid-cols-3 sm:grid-cols-4'
-        : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4';
+        ? 'grid-cols-3'
+        : 'grid-cols-2 sm:grid-cols-3';
 
   const getBookmarkPercent = (col: Collection): number => {
     const bm = bookmarks[col.id];
@@ -260,10 +260,10 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
       <main className="relative z-10 mx-auto w-full max-w-6xl flex-1 px-4 pb-10 pt-4 sm:px-6">
         {loading ? (
           <div className={`grid gap-4 sm:gap-5 ${gridColsClass}`}>
-            {[1, 2, 3, 4].map((n) => (
+            {[1, 2, 3, 4, 5, 6].map((n) => (
               <div
                 key={n}
-                className="aspect-square animate-pulse rounded-[26px] border-2 border-[#EAD8C0] bg-[#FFF2DF] dark:border-[#343E6E] dark:bg-[#1E2442]"
+                className="h-[40dvh] animate-pulse rounded-[26px] border-2 border-[#EAD8C0] bg-[#FFF2DF] dark:border-[#343E6E] dark:bg-[#1E2442]"
               />
             ))}
           </div>
@@ -315,7 +315,7 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
                       key={col.id}
                       type="button"
                       onClick={() => handleOpenCollection(col)}
-                      className={`group flex flex-col overflow-hidden rounded-[26px] border-2 p-2.5 text-left transition-all active:translate-y-[4px] active:shadow-[0_2px_0_#0B0D1D] ${
+                      className={`group flex h-[40dvh] min-h-[190px] flex-col overflow-hidden rounded-[26px] border-2 p-2.5 text-left transition-all active:translate-y-[4px] active:shadow-[0_2px_0_#0B0D1D] ${
                         theme.card
                       } ${
                         isCurrent
@@ -323,7 +323,7 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
                           : 'hover:-translate-y-0.5'
                       }`}
                     >
-                      <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-[#F3E7D6] dark:bg-[#13172B]">
+                      <div className="relative min-h-0 w-full flex-1 overflow-hidden rounded-2xl bg-[#F3E7D6] dark:bg-[#13172B]">
                         <CoverArt
                           src={col.coverUrl}
                           title={col.title}
@@ -341,8 +341,8 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
                         )}
                       </div>
 
-                      <div className="px-1.5 pb-1.5 pt-3">
-                        <h3 className="font-display line-clamp-2 text-lg font-bold leading-snug tracking-wide text-[#1F2238] sm:text-xl dark:text-[#FFFDF7]">
+                      <div className="shrink-0 px-1.5 pb-1 pt-2.5">
+                        <h3 className="font-display line-clamp-2 text-base font-bold leading-snug tracking-wide text-[#1F2238] sm:text-lg dark:text-[#FFFDF7]">
                           {col.title}
                         </h3>
                         <p className="mt-1 flex items-center gap-1.5 truncate text-xs font-bold text-[#646982] dark:text-[#B4BEE0]">

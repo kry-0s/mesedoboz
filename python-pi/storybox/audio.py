@@ -96,8 +96,10 @@ class AudioEngine:
         )
 
     def _poll_loop(self) -> None:
+        last_snapshot = None
         while not self._stop_poll.is_set():
-            time.sleep(0.4)
+            time.sleep(0.45)
+            changed = False
             with self._lock:
                 if self._player is not None and self.active_collection is not None:
                     try:
@@ -113,9 +115,17 @@ class AudioEngine:
                         pass
 
                     now = time.monotonic()
-                    if self.is_playing and now - self._last_bookmark_flush >= 4.0:
+                    if self.is_playing and now - self._last_bookmark_flush >= 5.0:
                         self._last_bookmark_flush = now
                         self._flush_bookmark(completed=False)
+
+                col_id = self.active_collection.id if self.active_collection else None
+                snapshot = (col_id, self.active_track_index, self.is_playing, int(self.position_sec), int(self.duration_sec))
+                if snapshot != last_snapshot:
+                    last_snapshot = snapshot
+                    changed = True
+
+            if changed:
                 self._notify()
 
     def play_collection(

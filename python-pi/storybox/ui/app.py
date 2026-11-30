@@ -135,22 +135,33 @@ def draw_starlight_bg(widget: Widget) -> None:
 
 
 class SoundWaveBars(Widget):
-    """3-bar animated golden soundwave equalizer shown during playback."""
+    """3-bar animated golden soundwave equalizer shown only while visible and attached."""
 
     def __init__(self, bar_color=THEME["gold"], **kwargs) -> None:
         super().__init__(size_hint=(None, None), size=(dp(18), dp(14)), **kwargs)
         self._bar_color = bar_color
         self._phase = 0.0
         self._bars = []
+        self._tick_ev = None
         with self.canvas:
             self._color = Color(*bar_color)
             for _ in range(3):
                 self._bars.append(RoundedRectangle(pos=self.pos, size=(dp(4), dp(6)), radius=[dp(2)]))
-        self.bind(pos=self._draw, size=self._draw, opacity=self._draw)
-        Clock.schedule_interval(self._tick, 1 / 12.0)
+        self.bind(pos=self._draw, size=self._draw, opacity=self._sync_timer, parent=self._sync_timer)
+        self._sync_timer()
+
+    def _sync_timer(self, *_args) -> None:
+        should_run = self.parent is not None and self.opacity > 0
+        if should_run and self._tick_ev is None:
+            self._tick_ev = Clock.schedule_interval(self._tick, 1 / 6.0)
+            self._draw()
+        elif not should_run and self._tick_ev is not None:
+            self._tick_ev.cancel()
+            self._tick_ev = None
 
     def _tick(self, dt: float) -> None:
-        if self.opacity <= 0:
+        if self.opacity <= 0 or self.parent is None:
+            self._sync_timer()
             return
         self._phase += dt * 5.2
         self._draw()
@@ -343,6 +354,15 @@ class VectorIcon(Widget):
                 lw = max(dp(1.8), s * 0.11)
                 Line(points=[cx - d, cy - d, cx + d, cy + d], width=lw, cap="round")
                 Line(points=[cx - d, cy + d, cx + d, cy - d], width=lw, cap="round")
+            elif k == "minus":
+                bw = s * 0.60
+                bh = max(dp(2.6), s * 0.14)
+                RoundedRectangle(pos=(cx - bw * 0.5, cy - bh * 0.5), size=(bw, bh), radius=[bh * 0.45])
+            elif k == "plus":
+                bw = s * 0.60
+                bh = max(dp(2.6), s * 0.14)
+                RoundedRectangle(pos=(cx - bw * 0.5, cy - bh * 0.5), size=(bw, bh), radius=[bh * 0.45])
+                RoundedRectangle(pos=(cx - bh * 0.5, cy - bw * 0.5), size=(bh, bw), radius=[bh * 0.45])
 
 
 class RoundedImage(Widget):
@@ -503,91 +523,103 @@ class CollectionTile(ButtonBehavior, BoxLayout):
         is_current: bool,
         is_playing: bool,
         progress_pct: float,
+        row_height: float,
         on_tap,
     ) -> None:
-        super().__init__(orientation="vertical", padding=dp(9), spacing=dp(7), size_hint_y=None)
+        super().__init__(orientation="vertical", padding=dp(8), spacing=dp(5), size_hint_y=None, height=row_height)
         self.collection = collection
         self.on_tap = on_tap
+        self._tile_index = tile_index
+        self._tile_bg, self._tile_border, self._tile_accent = TILE_THEMES[tile_index % len(TILE_THEMES)]
+        self._progress_pct = progress_pct
 
-        tile_bg, tile_border, tile_accent = TILE_THEMES[tile_index % len(TILE_THEMES)]
-        border = THEME["gold"] if is_current else tile_border
+        border = THEME["gold"] if is_current else self._tile_border
         with self.canvas.before:
             Color(*THEME["lip"])
             self._lip = RoundedRectangle(pos=(self.x, self.y - dp(5)), size=self.size, radius=[dp(22)])
-            Color(*tile_bg)
+            Color(*self._tile_bg)
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(22)])
-            Color(*border)
+            self._border_color = Color(*border)
             self._border = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(22)), width=1.8 if is_current else 1.4)
         self.bind(pos=self._update_bg, size=self._update_bg, state=self._update_bg)
 
         cover_src = str(collection.cover_path) if collection.cover_path else ""
-        self.cover = RoundedImage(source=cover_src, radius_dp=14, size_hint=(1, None))
+        self.cover = RoundedImage(source=cover_src, radius_dp=14, size_hint=(1, 1))
         self.add_widget(self.cover)
-
-        unit = "chapter" if collection.kind == "audiobook" else "song"
-        count = len(collection.tracks)
-        is_live = is_current and is_playing
-        subtitle_text = "Playing now" if is_live else f"{count} {unit}{'' if count == 1 else 's'}"
-        subtitle_text = f"{subtitle_text} · {fmt_summary(collection.total_duration_sec)}"
 
         self.title_lbl = Label(
             text=collection.title,
             font_name=FONT_DISPLAY,
             color=THEME["text"],
-            font_size="16sp",
+            font_size="14.5sp",
             bold=True,
             halign="left",
             valign="top",
             size_hint_y=None,
-            height=dp(40),
+            height=dp(36),
             shorten=True,
             shorten_from="right",
         )
         self.title_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
         self.add_widget(self.title_lbl)
 
-        sub_row = BoxLayout(orientation="horizontal", spacing=dp(5), size_hint_y=None, height=dp(18))
-        if is_live:
-            sub_row.add_widget(SoundWaveBars(bar_color=tile_accent))
+        sub_row = BoxLayout(orientation="horizontal", spacing=dp(5), size_hint_y=None, height=dp(16))
+        self.wave = SoundWaveBars(bar_color=self._tile_accent)
         self.sub_lbl = Label(
-            text=subtitle_text,
+            text="",
             font_name=FONT_BODY,
-            color=tile_accent if is_live else THEME["muted"],
-            font_size="11.5sp",
-            bold=is_live,
+            color=THEME["muted"],
+            font_size="11sp",
             halign="left",
             valign="middle",
         )
         self.sub_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        sub_row.add_widget(self.wave)
         sub_row.add_widget(self.sub_lbl)
         self.add_widget(sub_row)
 
-        if 0 < progress_pct < 100:
-            bar = Widget(size_hint_y=None, height=dp(5))
-            with bar.canvas:
-                Color(*THEME["track_bg"])
-                bar._bg = RoundedRectangle(pos=bar.pos, size=bar.size, radius=[dp(2.5)])
-                Color(*tile_accent)
-                bar._fill = RoundedRectangle(pos=bar.pos, size=(bar.width * (progress_pct / 100.0), bar.height), radius=[dp(2.5)])
-            bar.bind(
-                pos=lambda inst, _v, p=progress_pct: (
-                    setattr(inst._bg, "pos", inst.pos),
-                    setattr(inst._fill, "pos", inst.pos),
-                    setattr(inst._fill, "size", (inst.width * (p / 100.0), inst.height)),
-                ),
-                size=lambda inst, _v, p=progress_pct: (
-                    setattr(inst._bg, "size", inst.size),
-                    setattr(inst._fill, "size", (inst.width * (p / 100.0), inst.height)),
-                ),
-            )
-            self.add_widget(bar)
+        self.bar = Widget(size_hint_y=None, height=dp(4))
+        with self.bar.canvas:
+            Color(*THEME["track_bg"])
+            self._bar_bg = RoundedRectangle(pos=self.bar.pos, size=self.bar.size, radius=[dp(2)])
+            Color(*self._tile_accent)
+            self._bar_fill = RoundedRectangle(pos=self.bar.pos, size=(0, dp(4)), radius=[dp(2)])
+        self.bar.bind(pos=self._sync_bar, size=self._sync_bar)
+        self.add_widget(self.bar)
 
-        self.bind(width=self._recalc_height)
+        self.update_state(collection, is_current, is_playing, progress_pct)
 
-    def _recalc_height(self, *_args) -> None:
-        inner_w = max(dp(90), self.width - dp(18))
-        self.cover.height = inner_w
-        self.height = inner_w + dp(88)
+    def _sync_bar(self, *_args) -> None:
+        self._bar_bg.pos = self.bar.pos
+        self._bar_bg.size = self.bar.size
+        self._bar_fill.pos = self.bar.pos
+        self._bar_fill.size = (self.bar.width * (self._progress_pct / 100.0), self.bar.height)
+
+    def update_state(self, collection: Collection, is_current: bool, is_playing: bool, progress_pct: float) -> None:
+        self.collection = collection
+        self.title_lbl.text = collection.title
+        cover_src = str(collection.cover_path) if collection.cover_path else ""
+        self.cover.set_source(cover_src)
+
+        self._border_color.rgba = THEME["gold"] if is_current else self._tile_border
+        self._border.width = 1.8 if is_current else 1.4
+
+        is_live = is_current and is_playing
+        self.wave.opacity = 1 if is_live else 0
+        self.wave.size = (dp(18), dp(14)) if is_live else (0, 0)
+
+        unit = "chapter" if collection.kind == "audiobook" else "song"
+        count = len(collection.tracks)
+        subtitle_text = "Playing now" if is_live else f"{count} {unit}{'' if count == 1 else 's'}"
+        self.sub_lbl.text = f"{subtitle_text} · {fmt_summary(collection.total_duration_sec)}"
+        self.sub_lbl.color = self._tile_accent if is_live else THEME["muted"]
+        self.sub_lbl.bold = is_live
+
+        show_bar = 0 < progress_pct < 100
+        self._progress_pct = progress_pct if show_bar else 0.0
+        self.bar.opacity = 1 if show_bar else 0
+        self.bar.height = dp(4) if show_bar else 0
+        self._sync_bar()
 
     def _update_bg(self, *_args) -> None:
         offset_y = -dp(3) if self.state == "down" else 0
@@ -698,6 +730,8 @@ class ShelfScreen(Screen):
 
         self.add_widget(root)
         self._resume_collection: Optional[Collection] = None
+        self._tiles: dict[str, CollectionTile] = {}
+        self._rendered_sig = None
         Window.bind(size=lambda *_a: self._update_cols())
 
     def _sync_header_bar(self, *_args) -> None:
@@ -705,6 +739,9 @@ class ShelfScreen(Screen):
         self._hbar_bg.size = self.header_bar.size
         self._hbar_fill.pos = self.header_bar.pos
         self._hbar_fill.size = (self.header_bar.width * (self._header_pct / 100.0), self.header_bar.height)
+
+    def _row_height(self) -> float:
+        return max(dp(140), Window.height * 0.40)
 
     def _update_cols(self) -> None:
         orient = self.app_ref.db.get_settings().get("orientation", "auto")
@@ -714,8 +751,12 @@ class ShelfScreen(Screen):
             cols = 3
         else:
             cols = 3 if Window.width > Window.height else 2
+        cols = min(3, cols)
         if self.grid.cols != cols:
             self.grid.cols = cols
+        row_h = self._row_height()
+        for child in self.grid.children:
+            child.height = row_h
 
     def _open_resume(self) -> None:
         if self._resume_collection:
@@ -808,19 +849,33 @@ class ShelfScreen(Screen):
             self.header_wrap.height = 0
             self.header_wrap.opacity = 0
 
-        self.grid.clear_widgets()
-        for idx, col in enumerate(collections):
-            pct = self._collection_pct(col, bookmarks)
-            is_cur = active_col is not None and active_col.id == col.id
-            tile = CollectionTile(
-                col,
-                tile_index=idx,
-                is_current=is_cur,
-                is_playing=self.app_ref.audio.is_playing,
-                progress_pct=pct,
-                on_tap=self.app_ref.open_collection,
-            )
-            self.grid.add_widget(tile)
+        sig = tuple(col.id for col in collections)
+        if sig != self._rendered_sig:
+            self._rendered_sig = sig
+            self._tiles.clear()
+            self.grid.clear_widgets()
+            row_h = self._row_height()
+            for idx, col in enumerate(collections):
+                pct = self._collection_pct(col, bookmarks)
+                is_cur = active_col is not None and active_col.id == col.id
+                tile = CollectionTile(
+                    col,
+                    tile_index=idx,
+                    is_current=is_cur,
+                    is_playing=self.app_ref.audio.is_playing,
+                    progress_pct=pct,
+                    row_height=row_h,
+                    on_tap=self.app_ref.open_collection,
+                )
+                self._tiles[col.id] = tile
+                self.grid.add_widget(tile)
+        else:
+            for col in collections:
+                tile = self._tiles.get(col.id)
+                if tile is not None:
+                    pct = self._collection_pct(col, bookmarks)
+                    is_cur = active_col is not None and active_col.id == col.id
+                    tile.update_state(col, is_cur, self.app_ref.audio.is_playing, pct)
 
 
 class NowPlayingScreen(Screen):
@@ -833,28 +888,24 @@ class NowPlayingScreen(Screen):
         draw_starlight_bg(root)
 
         # Sticky Tactile Top Header
-        header = BoxLayout(orientation="horizontal", padding=[dp(14), dp(10)], spacing=dp(10), size_hint_y=None, height=dp(64))
+        header = BoxLayout(orientation="horizontal", padding=[dp(14), dp(8)], spacing=dp(12), size_hint_y=None, height=dp(76))
         self.back_btn = RoundedButton(
-            text="Back",
             icon="back",
-            icon_size_dp=18,
+            icon_size_dp=28,
             bg_color=THEME["surface"],
             text_color=THEME["text"],
             border_color=THEME["border"],
             lip_color=THEME["lip"],
-            radius_dp=14,
-            bold=True,
-            font_size="14sp",
+            radius_dp=16,
             size_hint=(None, None),
-            size=(dp(94), dp(44)),
-            padding=[dp(10), 0],
-            spacing_dp=4,
+            size=(dp(58), dp(58)),
+            pos_hint={"center_y": 0.5},
         )
         self.back_btn.bind(on_release=lambda *_a: self.app_ref.go_home())
         header.add_widget(self.back_btn)
 
         title_box = BoxLayout(orientation="vertical")
-        self.col_title_lbl = Label(text="", font_name=FONT_DISPLAY, color=THEME["text"], font_size="16sp", bold=True, halign="center", shorten=True)
+        self.col_title_lbl = Label(text="", font_name=FONT_DISPLAY, color=THEME["text"], font_size="17sp", bold=True, halign="center", shorten=True)
         self.col_title_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
         self.chapter_counter_lbl = Label(text="", font_name=FONT_BODY, color=THEME["muted"], font_size="12sp", halign="center")
         self.chapter_counter_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
@@ -863,21 +914,17 @@ class NowPlayingScreen(Screen):
         header.add_widget(title_box)
 
         self.chapters_btn = RoundedButton(
-            text="Chapters",
             icon="chapters",
-            icon_size_dp=18,
+            icon_size_dp=26,
             icon_color=THEME["accent"],
             bg_color=THEME["surface"],
             text_color=THEME["text"],
             border_color=THEME["border"],
             lip_color=THEME["lip"],
-            radius_dp=14,
-            bold=True,
-            font_size="14sp",
+            radius_dp=16,
             size_hint=(None, None),
-            size=(dp(120), dp(44)),
-            padding=[dp(10), 0],
-            spacing_dp=6,
+            size=(dp(58), dp(58)),
+            pos_hint={"center_y": 0.5},
         )
         self.chapters_btn.bind(on_release=lambda *_a: self._open_chapters_modal())
         header.add_widget(self.chapters_btn)
@@ -1004,35 +1051,63 @@ class NowPlayingScreen(Screen):
             ),
         )
 
-        vol_row = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(40))
-        self.vol_mute_btn = RoundedButton(
-            icon="volume",
-            icon_size_dp=20,
-            icon_color=(45 / 255, 212 / 255, 191 / 255, 1),
-            bg_color=THEME["bg"],
+        vol_row = BoxLayout(orientation="horizontal", spacing=dp(12), size_hint_y=None, height=dp(52))
+        self.vol_down_btn = RoundedButton(
+            icon="minus",
+            icon_size_dp=22,
+            bg_color=THEME["surface_alt"],
             border_color=THEME["border"],
             lip_color=THEME["lip"],
-            radius_dp=12,
+            radius_dp=14,
             size_hint=(None, None),
-            size=(dp(40), dp(40)),
-        )
-        self.vol_mute_btn.bind(on_release=lambda *_a: self._toggle_mute())
-        self.vol_slider = StorySlider(
-            fill_color=(45 / 255, 212 / 255, 191 / 255, 1),
-            on_live_change=self._on_volume_change,
-            on_drag_end=self._on_volume_change,
+            size=(dp(56), dp(48)),
             pos_hint={"center_y": 0.5},
         )
-        self.vol_val_lbl = Label(text="100%", font_name=FONT_DISPLAY, color=THEME["text"], font_size="14sp", bold=True, halign="right", size_hint_x=None, width=dp(44))
-        self.vol_val_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
-        vol_row.add_widget(self.vol_mute_btn)
-        vol_row.add_widget(self.vol_slider)
-        vol_row.add_widget(self.vol_val_lbl)
-        vol_card.add_widget(vol_row)
+        self.vol_down_btn.bind(on_release=lambda *_a: self._step_volume(-5))
 
-        self.vol_cap_lbl = Label(text="Safe volume cap: 100%", font_name=FONT_BODY, color=THEME["muted"], font_size="11.5sp", halign="left", size_hint_y=None, height=dp(16))
+        vol_mid = BoxLayout(orientation="vertical", spacing=dp(6), pos_hint={"center_y": 0.5})
+        vol_info = BoxLayout(orientation="horizontal", spacing=dp(6), size_hint_y=None, height=dp(24))
+        self.vol_mute_btn = ButtonBehaviorBox(orientation="horizontal", spacing=dp(6), size_hint_x=1)
+        self.vol_icon = VectorIcon(kind="volume", color=(45 / 255, 212 / 255, 191 / 255, 1), icon_size_dp=20, pos_hint={"center_y": 0.5})
+        self.vol_cap_lbl = Label(text="Safe cap: 100%", font_name=FONT_BODY, color=THEME["muted"], font_size="12sp", halign="left", valign="middle")
         self.vol_cap_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
-        vol_card.add_widget(self.vol_cap_lbl)
+        self.vol_mute_btn.add_widget(self.vol_icon)
+        self.vol_mute_btn.add_widget(self.vol_cap_lbl)
+        self.vol_mute_btn.bind(on_release=lambda *_a: self._toggle_mute())
+
+        self.vol_val_lbl = Label(text="100%", font_name=FONT_DISPLAY, color=THEME["text"], font_size="16sp", bold=True, halign="right", valign="middle", size_hint_x=None, width=dp(52))
+        self.vol_val_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        vol_info.add_widget(self.vol_mute_btn)
+        vol_info.add_widget(self.vol_val_lbl)
+        vol_mid.add_widget(vol_info)
+
+        self._vol_pct = 100.0
+        self.vol_bar = Widget(size_hint_y=None, height=dp(10))
+        with self.vol_bar.canvas:
+            Color(*THEME["track_bg"])
+            self._vbar_bg = RoundedRectangle(pos=self.vol_bar.pos, size=self.vol_bar.size, radius=[dp(5)])
+            Color(45 / 255, 212 / 255, 191 / 255, 1)
+            self._vbar_fill = RoundedRectangle(pos=self.vol_bar.pos, size=self.vol_bar.size, radius=[dp(5)])
+        self.vol_bar.bind(pos=self._sync_vol_bar, size=self._sync_vol_bar)
+        vol_mid.add_widget(self.vol_bar)
+
+        self.vol_up_btn = RoundedButton(
+            icon="plus",
+            icon_size_dp=22,
+            bg_color=THEME["surface_alt"],
+            border_color=THEME["border"],
+            lip_color=THEME["lip"],
+            radius_dp=14,
+            size_hint=(None, None),
+            size=(dp(56), dp(48)),
+            pos_hint={"center_y": 0.5},
+        )
+        self.vol_up_btn.bind(on_release=lambda *_a: self._step_volume(5))
+
+        vol_row.add_widget(self.vol_down_btn)
+        vol_row.add_widget(vol_mid)
+        vol_row.add_widget(self.vol_up_btn)
+        vol_card.add_widget(vol_row)
 
         self.controls_col.add_widget(vol_card)
         self.controls_col.add_widget(Widget(size_hint_y=0.15))
@@ -1084,6 +1159,12 @@ class NowPlayingScreen(Screen):
         self._scrubbing = False
         self.app_ref.audio.seek_to(value)
 
+    def _sync_vol_bar(self, *_args) -> None:
+        self._vbar_bg.pos = self.vol_bar.pos
+        self._vbar_bg.size = self.vol_bar.size
+        self._vbar_fill.pos = self.vol_bar.pos
+        self._vbar_fill.size = (self.vol_bar.width * (self._vol_pct / 100.0), self.vol_bar.height)
+
     def _toggle_mute(self) -> None:
         settings = self.app_ref.db.get_settings()
         max_vol = settings["max_volume_percent"]
@@ -1091,19 +1172,20 @@ class NowPlayingScreen(Screen):
         next_vol = min(60, max_vol) if cur_vol == 0 else 0
         self.app_ref.audio.set_volume(next_vol)
 
-    def _on_volume_change(self, value: float) -> None:
-        val = int(round(value))
-        self.vol_val_lbl.text = f"{val}%"
-        self._sync_vol_icon(val)
-        self.app_ref.audio.set_volume(val)
+    def _step_volume(self, delta: int) -> None:
+        settings = self.app_ref.db.get_settings()
+        max_vol = settings["max_volume_percent"]
+        cur_vol = min(settings["current_volume_percent"], max_vol)
+        next_vol = max(0, min(max_vol, cur_vol + delta))
+        self.app_ref.audio.set_volume(next_vol)
 
     def _sync_vol_icon(self, vol: int) -> None:
         if vol <= 0:
-            self.vol_mute_btn.set_icon("mute", color=THEME["accent"])
+            self.vol_icon.set_kind("mute", color=THEME["accent"])
         elif vol < 35:
-            self.vol_mute_btn.set_icon("volume_low", color=THEME["gold"])
+            self.vol_icon.set_kind("volume_low", color=THEME["gold"])
         else:
-            self.vol_mute_btn.set_icon("volume", color=(45 / 255, 212 / 255, 191 / 255, 1))
+            self.vol_icon.set_kind("volume", color=(45 / 255, 212 / 255, 191 / 255, 1))
 
     def _open_chapters_modal(self) -> None:
         col = self.app_ref.audio.active_collection
@@ -1166,7 +1248,6 @@ class NowPlayingScreen(Screen):
         self.col_title_lbl.text = col.title
         unit = "Chapter" if col.kind == "audiobook" else "Track"
         self.chapter_counter_lbl.text = f"{unit} {audio.active_track_index + 1} of {len(col.tracks)}"
-        self.chapters_btn.text = "Chapters" if col.kind == "audiobook" else "Tracks"
         self.chapters_btn.opacity = 1 if len(col.tracks) > 1 else 0
         self.chapters_btn.disabled = len(col.tracks) <= 1
 
@@ -1188,12 +1269,13 @@ class NowPlayingScreen(Screen):
 
         max_vol = settings["max_volume_percent"]
         cur_vol = min(settings["current_volume_percent"], max_vol)
-        self.vol_cap_lbl.text = f"Safe volume cap: {max_vol}%"
+        self.vol_cap_lbl.text = f"Safe cap: {max_vol}%"
         self.vol_val_lbl.text = f"{cur_vol}%"
         self._sync_vol_icon(cur_vol)
-        self.vol_slider.max = max_vol
-        if not self.vol_slider._dragging and int(round(self.vol_slider.value)) != cur_vol:
-            self.vol_slider.value = cur_vol
+        self._vol_pct = (cur_vol / max(1, max_vol)) * 100.0
+        self._sync_vol_bar()
+        self.vol_down_btn.disabled = cur_vol <= 0
+        self.vol_up_btn.disabled = cur_vol >= max_vol
 
 
 class SplashScreen(Screen):
@@ -1278,7 +1360,7 @@ class StoryBoxApp(App):
 
     def build(self):
         self.title = "StoryBox"
-        self.sm = ScreenManager(transition=FadeTransition(duration=0.22))
+        self.sm = ScreenManager(transition=FadeTransition(duration=0.14))
         if self.library is not None and self.audio is not None:
             self._mount_main_screens()
             self.sm.current = "shelf"
@@ -1308,7 +1390,7 @@ class StoryBoxApp(App):
             self._mount_main_screens()
             if self.sm:
                 self.sm.current = "shelf"
-                self.sm.transition = SlideTransition(duration=0.18)
+                self.sm.transition = SlideTransition(duration=0.10)
 
         Clock.schedule_once(_apply, 0)
 
@@ -1316,25 +1398,27 @@ class StoryBoxApp(App):
         Clock.schedule_once(lambda _dt: self.refresh_all(), 0)
 
     def refresh_all(self) -> None:
-        if self.shelf_screen:
+        cur = self.sm.current if self.sm else "shelf"
+        if cur == "player":
+            if self.player_screen:
+                self.player_screen.refresh()
+        elif self.shelf_screen:
             self.shelf_screen.refresh()
-        if self.player_screen and self.sm and self.sm.current == "player":
-            self.player_screen.refresh()
 
     def open_collection(self, collection: Collection) -> None:
         if not self.audio:
             return
         self.audio.play_collection(collection)
         if self.sm and self.player_screen:
+            self.player_screen.refresh()
             self.sm.transition.direction = "left"
             self.sm.current = "player"
-            self.player_screen.refresh()
 
     def go_home(self) -> None:
         if self.sm and self.shelf_screen:
+            self.shelf_screen.refresh()
             self.sm.transition.direction = "right"
             self.sm.current = "shelf"
-            self.shelf_screen.refresh()
 
     def on_stop(self) -> None:
         if self.audio:

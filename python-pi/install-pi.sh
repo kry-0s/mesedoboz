@@ -125,11 +125,37 @@ RestartSec=2
 WantedBy=multi-user.target
 EOF
 
+# Ignore file permission changes so git pull never aborts after chmod +x
+git -C "$APP_DIR" config core.fileMode false 2>/dev/null || true
+
+echo "Creating background GitHub updater service (/etc/systemd/system/storybox-updater.service)..."
+sudo systemctl unmask storybox-updater.service 2>/dev/null || true
+sudo rm -f /etc/systemd/system/storybox-updater.service
+sudo tee /etc/systemd/system/storybox-updater.service >/dev/null <<EOF
+[Unit]
+Description=StoryBox GitHub Auto-Updater (Background)
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=$APP_DIR
+Environment=STORYBOX_DIR=$APP_DIR
+Environment=STORYBOX_USER=$USER_NAME
+Environment=PYTHONPATH=$APP_DIR
+ExecStart=/bin/bash $APP_DIR/auto-update.sh
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 sudo systemctl daemon-reload
 sudo systemctl enable storybox-splash.service
 sudo systemctl enable storybox-kiosk.service
+sudo systemctl enable storybox-updater.service
 sudo systemctl restart storybox-kiosk.service
 
 echo ""
-echo "Done! StoryBox is running with fast boot + splash screen."
+echo "Done! StoryBox is running with fast boot, splash screen, and GitHub auto-update."
 echo "Parent Wi-Fi portal: http://$(hostname).local:8000/parent"

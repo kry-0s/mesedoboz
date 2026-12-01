@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Background startup updater for StoryBox on Raspberry Pi.
+# Runs asynchronously after boot so offline startups stay instant, and restarts
+# storybox-kiosk.service only when new commits are pulled from GitHub.
+
+APP_DIR="${STORYBOX_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+APP_USER="${STORYBOX_USER:-$(stat -c '%U' "$APP_DIR")}"
+VENV_DIR="$APP_DIR/.venv"
+
+run_as_user() {
+  if [ "$(id -u)" -eq 0 ] && [ "$APP_USER" != "root" ]; then
+    sudo -u "$APP_USER" "$@"
+  else
+    "$@"
+  fi
+}
+
+REPO_DIR="$(run_as_user git -C "$APP_DIR" rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -z "$REPO_DIR" ]; then
+  echo "StoryBox auto-update: $APP_DIR is not inside a git repository; skipping."
+  exit 0
+fi
+
+# Never let file permission drift (e.g. chmod +x) block git pull
+run_as_user git -C "$REPO_DIR" config core.fileMode false || true
+
+# Wait up to 25 seconds for Wi-Fi / DNS to become reachable; exit cleanly if offline
+ready=0
+for _ in $(seq 1 25); do
+  if getent hosts github.com >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+
+if [ "$ready" -ne 1 ]; then
+  echo "StoryBox auto-update: offline; skipping GitHub check."
+  exit 0
+fi
+
+if ! run_as_user env GIT_TERMINAL_PROMPT=0 git -C "$REPO_DIR" fetch --quiet origin; then
+  echo "StoryBox auto-update: git fetch failed; skipping."
+  exit 0
+fi
+
+LOCAL_SHA="$(run_as_user git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null || true)"
+REMOTE_SHA="$(run_as_user git -C "$REPO_DIR" rev-parse '@{u}' 2>/dev/null || true)"
+
+if [ -z "$REMOTE_SHA" ] || [ "$LOCAL_SHA" = "$REMOTE_SHA" ]; then
+  echo "StoryBox auto-update: already up to date."
+  exit 0
+fi
+
+echo "StoryBox auto-update: updating $LOCAL_SHA -> $REMOTE_SHA"
+CHANGED_FILES="$(run_as_user git -C "$REPO_DIR" diff --name-only "$LOCAL_SHA" "$REMOTE_SHA" || true)"
+
+if ! run_as_user env GIT_TERMINAL_PROMPT=0 git -C "$REPO_DIR" pull --ff-only --quiet; then
+  # Reset only tracked code files if touched locally (leaves media/data/.venv untouched)
+  run_as_user git -C "$REPO_DIR" checkout -- python-pi/ || true
+  run_as_user env GIT_TERMINAL_PROMPT=0 git -C "$REPO_DIR" pull --ff-only --quiet
+fi
+
+if echo "$CHANGED_FILES" | grep -q '^python-pi/requirements\.txt$'; then
+  if [ -x "$VENV_DIR/bin/pip" ]; then
+    run_as_user "$VENV_DIR/bin/pip" install --prefer-binary \
+      "fastapi>=0.115.0" "uvicorn>=0.32.0" "python-multipart>=0.0.12" \
+      "jinja2>=3.1.4" "mutagen>=1.47.0" "python-mpv>=1.0.7" || true
+  fi
+fi
+
+if [ -x "$VENV_DIR/bin/python" ]; then
+  if echo "$CHANGED_FILES" | grep -q 'make_splash\.py$'; then
+    run_as_user env PYTHONPATH="$APP_DIR" "$VENV_DIR/bin/python" -m storybox.ui.make_splash || true
+  fi
+  run_as_user "$VENV_DIR/bin/python" -m compileall -q "$APP_DIR/storybox" "$APP_DIR/main.py" || true
+fi
+
+if [ "$(id -u)" -eq 0 ]; then
+  systemctl restart storybox-kiosk.service
+else
+  sudo systemctl restart storybox-kiosk.service
+fi

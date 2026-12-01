@@ -38,5 +38,6 @@ If you mount the Touch Display 2 in landscape inside your 3D-printed case, add o
 
 ### Useful Service Commands
 - Check status or live logs: `sudo systemctl status storybox-kiosk` or `journalctl -u storybox-kiosk -f`
+- Check startup GitHub auto-updater logs: `journalctl -u storybox-updater -b`
 - Restart StoryBox: `sudo systemctl restart storybox-kiosk`
 - Disable auto-boot: `sudo systemctl disable --now storybox-kiosk`

@@ -8,3 +8,11 @@ coverage/
 !.env.example
 media/
 data/
+.venv/
+__pycache__/
+*.pyc
+python-pi/media/
+python-pi/data/
+python-pi/.venv/
+python-pi/storybox/ui/fonts/
+python-pi/storybox/ui/splash.png

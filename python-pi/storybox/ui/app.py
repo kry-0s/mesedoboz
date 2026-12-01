@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -1614,16 +1615,57 @@ class StoryBoxApp(App):
         if self.audio:
             self.audio.shutdown()
 
+        def _show_halt_error(err_msg: str) -> None:
+            self._powering_off = False
+            t_lbl.text = "Could not turn off"
+            s_lbl.text = err_msg
+            close_btn = RoundedButton(
+                text="Close",
+                bg_color=THEME["surface_alt"],
+                text_color=THEME["text"],
+                border_color=THEME["border"],
+                lip_color=THEME["lip"],
+                radius_dp=14,
+                size_hint_y=None,
+                height=dp(44),
+            )
+            close_btn.bind(on_release=lambda *_a: notice.dismiss())
+            notice.height = dp(200)
+            box.add_widget(close_btn)
+
+        def _halt_worker() -> None:
+            cmds = [
+                ["sudo", "-n", "/usr/sbin/poweroff"],
+                ["sudo", "-n", "/sbin/poweroff"],
+                ["sudo", "-n", "/usr/bin/systemctl", "poweroff", "-i"],
+                ["sudo", "-n", "/bin/systemctl", "poweroff", "-i"],
+                ["systemctl", "poweroff", "-i"],
+            ]
+            last_err = "Permission denied"
+            for cmd in cmds:
+                try:
+                    res = subprocess.run(cmd, capture_output=True, text=True, timeout=6)
+                    if res.returncode == 0:
+                        return
+                    err = (res.stderr or res.stdout or "").strip()
+                    if err:
+                        last_err = err
+                except Exception as exc:
+                    last_err = str(exc)
+            print(f"StoryBox poweroff failed: {last_err}", file=sys.stderr, flush=True)
+            Clock.schedule_once(
+                lambda _dt: _show_halt_error("Run 'bash install-pi.sh' or reboot once so shutdown permission is applied."),
+                0,
+            )
+
         def _run_halt(_dt: float) -> None:
             if sys.platform.startswith("linux"):
-                try:
-                    subprocess.Popen(["sudo", "-n", "poweroff"])
-                    return
-                except Exception:
-                    pass
+                threading.Thread(target=_halt_worker, daemon=True).start()
+                return
+            notice.dismiss()
             self.stop()
 
-        Clock.schedule_once(_run_halt, 0.5)
+        Clock.schedule_once(_run_halt, 0.4)
 
     def _mount_main_screens(self) -> None:
         if not self.sm or self.shelf_screen is not None:

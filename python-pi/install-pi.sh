@@ -55,7 +55,10 @@ sudo udevadm control --reload-rules 2>/dev/null || true
 sudo udevadm trigger --subsystem-match=backlight 2>/dev/null || true
 
 # Allow passwordless shutdown from the StoryBox UI and Parent Portal
-echo "$USER_NAME ALL=(root) NOPASSWD: /sbin/poweroff, /usr/sbin/poweroff" | sudo tee /etc/sudoers.d/storybox-power >/dev/null
+sudo tee /etc/sudoers.d/storybox-power >/dev/null <<EOF
+Defaults:$USER_NAME !requiretty
+$USER_NAME ALL=(root) NOPASSWD: /sbin/poweroff, /usr/sbin/poweroff, /bin/systemctl poweroff, /bin/systemctl poweroff -i, /usr/bin/systemctl poweroff, /usr/bin/systemctl poweroff -i
+EOF
 sudo chmod 0440 /etc/sudoers.d/storybox-power
 sudo visudo -cf /etc/sudoers.d/storybox-power
 

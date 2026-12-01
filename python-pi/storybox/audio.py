@@ -305,3 +305,4 @@ class AudioEngine:
                     self._player.terminate()
                 except Exception:
                     pass
+                self._player = None

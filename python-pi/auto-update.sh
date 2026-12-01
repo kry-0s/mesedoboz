@@ -26,6 +26,26 @@ fi
 # Never let file permission drift (e.g. chmod +x) block git pull
 run_as_user git -C "$REPO_DIR" config core.fileMode false || true
 
+# Ensure backlight sleep/wake and passwordless poweroff rules are present (needed after OTA updates)
+if [ "$(id -u)" -eq 0 ]; then
+  if [ ! -f /etc/udev/rules.d/99-storybox-backlight.rules ]; then
+    cat >/etc/udev/rules.d/99-storybox-backlight.rules <<'EOF'
+SUBSYSTEM=="backlight", ACTION=="add|change", RUN+="/bin/chgrp video /sys%p/brightness /sys%p/bl_power", RUN+="/bin/chmod g+w /sys%p/brightness /sys%p/bl_power"
+EOF
+    udevadm control --reload-rules 2>/dev/null || true
+    udevadm trigger --subsystem-match=backlight 2>/dev/null || true
+  fi
+
+  if [ ! -f /etc/sudoers.d/storybox-power ] || ! grep -q 'systemctl poweroff' /etc/sudoers.d/storybox-power 2>/dev/null; then
+    cat >/etc/sudoers.d/storybox-power <<EOF
+Defaults:$APP_USER !requiretty
+$APP_USER ALL=(root) NOPASSWD: /sbin/poweroff, /usr/sbin/poweroff, /bin/systemctl poweroff, /bin/systemctl poweroff -i, /usr/bin/systemctl poweroff, /usr/bin/systemctl poweroff -i
+EOF
+    chmod 0440 /etc/sudoers.d/storybox-power
+    visudo -cf /etc/sudoers.d/storybox-power >/dev/null || rm -f /etc/sudoers.d/storybox-power
+  fi
+fi
+
 # Wait up to 25 seconds for Wi-Fi / DNS to become reachable; exit cleanly if offline
 ready=0
 for _ in $(seq 1 25); do

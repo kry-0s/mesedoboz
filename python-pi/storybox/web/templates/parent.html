@@ -255,6 +255,19 @@
               Software audio fallback ({{ hardware.platform }})
             {% endif %}
           </div>
+
+          <div style="border-top:1px solid var(--border);margin-top:14px;padding-top:14px">
+            <div class="row" style="align-items:center">
+              <div>
+                <strong style="font-size:0.9rem">Device Power</strong>
+                <p class="muted" style="font-size:0.8rem">Screen auto-sleeps after 2 min · safe shutdown before unplugging.</p>
+              </div>
+              <div class="row" style="gap:8px">
+                <button type="button" class="btn btn-danger" id="poweroffBtn">Turn Off StoryBox</button>
+                <button type="button" class="btn" id="poweroffCancelBtn" style="display:none">Cancel</button>
+              </div>
+            </div>
+          </div>
         </section>
       </div>
 
@@ -443,6 +456,39 @@
         const res = await fetch(`/api/collections/${encodeURIComponent(id)}`, { method: 'DELETE' });
         if (res.ok) location.reload();
       }
+
+      const poweroffBtn = document.getElementById('poweroffBtn');
+      const poweroffCancelBtn = document.getElementById('poweroffCancelBtn');
+      poweroffCancelBtn.addEventListener('click', () => {
+        poweroffBtn.dataset.armed = '';
+        poweroffBtn.textContent = 'Turn Off StoryBox';
+        poweroffCancelBtn.style.display = 'none';
+      });
+      poweroffBtn.addEventListener('click', async () => {
+        if (poweroffBtn.dataset.armed !== '1') {
+          poweroffBtn.dataset.armed = '1';
+          poweroffBtn.textContent = 'Confirm Turn Off';
+          poweroffCancelBtn.style.display = 'inline-block';
+          return;
+        }
+        poweroffBtn.disabled = true;
+        poweroffCancelBtn.style.display = 'none';
+        poweroffBtn.textContent = 'Shutting down...';
+        try {
+          const res = await fetch('/api/system/poweroff', { method: 'POST' });
+          const data = await res.json();
+          if (res.ok) {
+            showStatus(data.message || 'StoryBox is turning off. Wait until the green LED stops blinking before unplugging.', true);
+          } else {
+            showStatus(data.detail || 'Could not trigger power off.', false);
+            poweroffBtn.disabled = false;
+            poweroffBtn.dataset.armed = '';
+            poweroffBtn.textContent = 'Turn Off StoryBox';
+          }
+        } catch {
+          showStatus('StoryBox is shutting down.', true);
+        }
+      });
     </script>
   </body>
 </html>

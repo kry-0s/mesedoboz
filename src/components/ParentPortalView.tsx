@@ -7,6 +7,7 @@ import {
   ImagePlus,
   Moon,
   Pencil,
+  Power,
   RotateCcw,
   Shield,
   Speaker,
@@ -59,9 +60,33 @@ export function ParentPortalView({ onBackToKiosk }: ParentPortalViewProps) {
   const [editCoverFile, setEditCoverFile] = useState<File | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmPowerOff, setConfirmPowerOff] = useState(false);
+  const [poweringOff, setPoweringOff] = useState(false);
 
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handlePowerOff = async () => {
+    setPoweringOff(true);
+    setConfirmPowerOff(false);
+    setStatusBanner(null);
+    try {
+      const res = await fetch('/api/system/poweroff', { method: 'POST' });
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) throw new Error(data.error || 'Could not trigger power off');
+      setStatusBanner({
+        kind: 'success',
+        text: data.message || 'StoryBox is turning off. Wait until the green light stops blinking before unplugging.',
+      });
+    } catch (err) {
+      setStatusBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Power off failed',
+      });
+    } finally {
+      setPoweringOff(false);
+    }
+  };
 
   const handleFilesSelected = (files: FileList | null) => {
     if (!files) return;
@@ -597,6 +622,44 @@ export function ParentPortalView({ onBackToKiosk }: ParentPortalViewProps) {
                 <span className="font-mono-tabular truncate text-[#1E242B] dark:text-[#F2EFE9]">
                   {lanUrls[0] || `${window.location.origin}/parent`}
                 </span>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E7E2DA] pt-3 dark:border-[#26303E]">
+                <div>
+                  <p className="font-semibold text-[#1E242B] dark:text-[#F2EFE9]">Device Power</p>
+                  <p className="text-[11px] text-[#5C6672] dark:text-[#9AA5B4]">
+                    Screen auto-sleeps after 2 min · safe shutdown before unplugging
+                  </p>
+                </div>
+                {confirmPowerOff ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={poweringOff}
+                      onClick={() => void handlePowerOff()}
+                      className="flex h-9 items-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white"
+                    >
+                      <Power className="h-3.5 w-3.5" />
+                      <span>{poweringOff ? 'Stopping...' : 'Confirm Turn Off'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmPowerOff(false)}
+                      className="flex h-9 items-center rounded-xl border border-[#E7E2DA] px-2.5 text-xs font-semibold dark:border-[#26303E]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={poweringOff}
+                    onClick={() => setConfirmPowerOff(true)}
+                    className="flex h-9 items-center gap-1.5 rounded-xl border border-rose-300/70 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900/70 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70"
+                  >
+                    <Power className="h-3.5 w-3.5" />
+                    <span>Turn Off StoryBox</span>
+                  </button>
+                )}
               </div>
             </div>
           </section>

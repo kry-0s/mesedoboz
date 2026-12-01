@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
+import sys
+import time
 from typing import TYPE_CHECKING, Callable, Optional
 
 from kivy.app import App
@@ -363,6 +366,75 @@ class VectorIcon(Widget):
                 bh = max(dp(2.6), s * 0.14)
                 RoundedRectangle(pos=(cx - bw * 0.5, cy - bh * 0.5), size=(bw, bh), radius=[bh * 0.45])
                 RoundedRectangle(pos=(cx - bh * 0.5, cy - bw * 0.5), size=(bh, bw), radius=[bh * 0.45])
+            elif k == "power":
+                r = s * 0.34
+                lw = max(dp(2.0), s * 0.11)
+                Line(circle=(cx, cy, r, 38, 322), width=lw, cap="round")
+                Line(points=[cx, cy + r * 0.12, cx, cy + r * 1.05], width=lw, cap="round")
+
+
+class _BacklightController:
+    """Controls Raspberry Pi Touch Display 2 backlight via /sys/class/backlight/*."""
+
+    def __init__(self) -> None:
+        self.asleep = False
+        self._devices: list[tuple[Path, int]] = []
+        self._saved_brightness: dict[Path, int] = {}
+        base = Path("/sys/class/backlight")
+        if base.exists():
+            for dev in sorted(base.iterdir()):
+                bright_file = dev / "brightness"
+                max_file = dev / "max_brightness"
+                if bright_file.exists():
+                    max_val = 255
+                    try:
+                        if max_file.exists():
+                            max_val = max(1, int(max_file.read_text().strip()))
+                    except Exception:
+                        pass
+                    self._devices.append((dev, max_val))
+
+    def sleep(self) -> None:
+        if self.asleep:
+            return
+        self.asleep = True
+        for dev, max_val in self._devices:
+            bright_file = dev / "brightness"
+            bl_power = dev / "bl_power"
+            try:
+                cur = int(bright_file.read_text().strip())
+                self._saved_brightness[dev] = cur if cur > 0 else max_val
+            except Exception:
+                self._saved_brightness[dev] = max_val
+            try:
+                bright_file.write_text("0")
+            except Exception:
+                pass
+            if bl_power.exists():
+                try:
+                    bl_power.write_text("1")
+                except Exception:
+                    pass
+
+    def wake(self) -> None:
+        if not self.asleep:
+            return
+        self.asleep = False
+        for dev, max_val in self._devices:
+            bright_file = dev / "brightness"
+            bl_power = dev / "bl_power"
+            if bl_power.exists():
+                try:
+                    bl_power.write_text("0")
+                except Exception:
+                    pass
+            restore = self._saved_brightness.get(dev, max_val)
+            if restore <= 0:
+                restore = max_val
+            try:
+                bright_file.write_text(str(restore))
+            except Exception:
+                pass
 
 
 class RoundedImage(Widget):
@@ -705,18 +777,34 @@ class ShelfScreen(Screen):
 
         self.resume_btn = RoundedButton(
             icon="play",
-            icon_size_dp=26,
+            icon_size_dp=28,
             bg_color=THEME["accent"],
             text_color=THEME["accent_text"],
             border_color=None,
             lip_color=THEME["accent_lip"],
             radius_dp=16,
             size_hint=(None, None),
-            size=(dp(60), dp(60)),
+            size=(dp(180), dp(60)),
             pos_hint={"center_y": 0.5},
         )
         self.resume_btn.bind(on_release=lambda *_a: self._toggle_resume_action())
         self.header_card.add_widget(self.resume_btn)
+
+        self.power_btn = RoundedButton(
+            icon="power",
+            icon_size_dp=22,
+            icon_color=THEME["muted"],
+            bg_color=THEME["surface_alt"],
+            text_color=THEME["muted"],
+            border_color=THEME["border"],
+            lip_color=THEME["lip"],
+            radius_dp=16,
+            size_hint=(None, None),
+            size=(dp(50), dp(60)),
+            pos_hint={"center_y": 0.5},
+        )
+        self.power_btn.bind(on_release=lambda *_a: self.app_ref.confirm_poweroff())
+        self.header_card.add_widget(self.power_btn)
 
         self.header_wrap.add_widget(self.header_card)
         root.add_widget(self.header_wrap)
@@ -752,6 +840,9 @@ class ShelfScreen(Screen):
         avail = max(dp(180), Window.height - header_h - dp(22))
         return max(dp(160), avail)
 
+    def _resume_btn_width(self) -> float:
+        return dp(180) if Window.width > Window.height else dp(116)
+
     def _update_cols(self) -> None:
         orient = self.app_ref.db.get_settings().get("orientation", "auto")
         if orient == "portrait":
@@ -763,6 +854,8 @@ class ShelfScreen(Screen):
         cols = min(3, cols)
         if self.grid.cols != cols:
             self.grid.cols = cols
+        if not self.resume_btn.disabled:
+            self.resume_btn.size = (self._resume_btn_width(), dp(60))
         grid_w = self.grid.width if self.grid.width > dp(100) else Window.width
         avail_w = max(dp(160), grid_w - dp(28) - (cols - 1) * dp(14))
         self.grid.col_default_width = avail_w / cols
@@ -823,6 +916,9 @@ class ShelfScreen(Screen):
         if resume_col:
             self.header_wrap.height = dp(106)
             self.header_wrap.opacity = 1
+            self.resume_btn.size = (self._resume_btn_width(), dp(60))
+            self.resume_btn.opacity = 1
+            self.resume_btn.disabled = False
             self.resume_cover.set_source(str(resume_col.cover_path) if resume_col.cover_path else "")
             bm = bookmarks.get(resume_col.id)
             is_active = active_col is not None and active_col.id == resume_col.id
@@ -857,8 +953,18 @@ class ShelfScreen(Screen):
             self._sync_header_bar()
             self.resume_title.text = resume_col.title
         else:
-            self.header_wrap.height = 0
-            self.header_wrap.opacity = 0
+            self.header_wrap.height = dp(106)
+            self.header_wrap.opacity = 1
+            self.header_wave.opacity = 0
+            self.header_wave.size = (0, 0)
+            self.resume_cover.set_source("")
+            self.resume_kicker.text = "StoryBox"
+            self.resume_title.text = "No stories yet"
+            self.resume_sub.text = "Open /parent on Wi-Fi to add audio"
+            self.header_bar.opacity = 0
+            self.resume_btn.size = (0, 0)
+            self.resume_btn.opacity = 0
+            self.resume_btn.disabled = True
 
         self._update_cols()
         sig = tuple(col.id for col in collections)
@@ -1352,6 +1458,8 @@ class SplashScreen(Screen):
 
 
 class StoryBoxApp(App):
+    SLEEP_TIMEOUT_SEC = 120.0
+
     def __init__(
         self,
         db: StoryBoxDB,
@@ -1369,10 +1477,18 @@ class StoryBoxApp(App):
         self.splash_screen: Optional[SplashScreen] = None
         self.shelf_screen: Optional[ShelfScreen] = None
         self.player_screen: Optional[NowPlayingScreen] = None
+        self._backlight = _BacklightController()
+        self._last_touch_ts = time.monotonic()
+        self._powering_off = False
+        self._power_modal: Optional[ModalView] = None
+        self._idle_ev = None
 
     def build(self):
         self.title = "StoryBox"
         self.sm = ScreenManager(transition=FadeTransition(duration=0.14))
+        Window.bind(on_touch_down=self._on_window_touch)
+        self._idle_ev = Clock.schedule_interval(self._check_idle_sleep, 2.0)
+
         if self.library is not None and self.audio is not None:
             self._mount_main_screens()
             self.sm.current = "shelf"
@@ -1383,6 +1499,131 @@ class StoryBoxApp(App):
             if self._on_ui_ready:
                 Clock.schedule_once(lambda _dt: self._on_ui_ready(), 0.02)
         return self.sm
+
+    def _on_window_touch(self, _window, _touch) -> bool:
+        self._last_touch_ts = time.monotonic()
+        if self._backlight.asleep:
+            self._backlight.wake()
+            return True
+        return False
+
+    def _check_idle_sleep(self, _dt: float) -> None:
+        if self._powering_off or self._backlight.asleep:
+            return
+        if time.monotonic() - self._last_touch_ts >= self.SLEEP_TIMEOUT_SEC:
+            self._backlight.sleep()
+
+    def confirm_poweroff(self) -> None:
+        if self._powering_off or self._power_modal is not None:
+            return
+        modal = ModalView(size_hint=(0.72, None), height=dp(216), background_color=(0, 0, 0, 0.78))
+        self._power_modal = modal
+
+        box = BoxLayout(orientation="vertical", padding=dp(18), spacing=dp(12))
+        with box.canvas.before:
+            Color(*THEME["surface"])
+            box._bg = RoundedRectangle(pos=box.pos, size=box.size, radius=[dp(22)])
+            Color(*THEME["border"])
+            box._bd = Line(rounded_rectangle=(box.x, box.y, box.width, box.height, dp(22)), width=1.4)
+        box.bind(
+            pos=lambda i, v: (setattr(box._bg, "pos", v), setattr(box._bd, "rounded_rectangle", (i.x, i.y, i.width, i.height, dp(22)))),
+            size=lambda i, v: (setattr(box._bg, "size", v), setattr(box._bd, "rounded_rectangle", (i.x, i.y, i.width, i.height, dp(22)))),
+        )
+
+        title = Label(
+            text="Turn off StoryBox?",
+            font_name=FONT_DISPLAY,
+            color=THEME["text"],
+            font_size="20sp",
+            bold=True,
+            halign="center",
+            size_hint_y=None,
+            height=dp(30),
+        )
+        title.bind(size=lambda i, v: setattr(i, "text_size", v))
+
+        sub = Label(
+            text="Wait until the green light stops blinking before unplugging.",
+            font_name=FONT_BODY,
+            color=THEME["muted"],
+            font_size="13sp",
+            halign="center",
+        )
+        sub.bind(size=lambda i, v: setattr(i, "text_size", v))
+
+        btn_row = BoxLayout(orientation="horizontal", spacing=dp(12), size_hint_y=None, height=dp(54))
+        cancel_btn = RoundedButton(
+            text="Cancel",
+            bg_color=THEME["surface_alt"],
+            text_color=THEME["text"],
+            border_color=THEME["border"],
+            lip_color=THEME["lip"],
+            radius_dp=16,
+        )
+        confirm_btn = RoundedButton(
+            text="Turn Off",
+            bg_color=(217 / 255, 72 / 255, 84 / 255, 1),
+            text_color=(1, 1, 1, 1),
+            border_color=None,
+            lip_color=(158 / 255, 36 / 255, 48 / 255, 1),
+            radius_dp=16,
+        )
+        cancel_btn.bind(on_release=lambda *_a: modal.dismiss())
+        confirm_btn.bind(on_release=lambda *_a: (modal.dismiss(), self.trigger_poweroff()))
+        modal.bind(on_dismiss=lambda *_a: setattr(self, "_power_modal", None))
+
+        btn_row.add_widget(cancel_btn)
+        btn_row.add_widget(confirm_btn)
+        box.add_widget(title)
+        box.add_widget(sub)
+        box.add_widget(btn_row)
+        modal.add_widget(box)
+        modal.open()
+
+    def trigger_poweroff(self) -> None:
+        Clock.schedule_once(lambda _dt: self._execute_poweroff(), 0)
+
+    def _execute_poweroff(self) -> None:
+        if self._powering_off:
+            return
+        self._powering_off = True
+        if self._power_modal is not None:
+            self._power_modal.dismiss()
+        self._backlight.wake()
+
+        notice = ModalView(size_hint=(0.72, None), height=dp(160), auto_dismiss=False, background_color=(0, 0, 0, 0.86))
+        box = BoxLayout(orientation="vertical", padding=dp(18), spacing=dp(8))
+        with box.canvas.before:
+            Color(*THEME["surface"])
+            box._bg = RoundedRectangle(pos=box.pos, size=box.size, radius=[dp(22)])
+            Color(*THEME["border"])
+            box._bd = Line(rounded_rectangle=(box.x, box.y, box.width, box.height, dp(22)), width=1.4)
+        box.bind(
+            pos=lambda i, v: (setattr(box._bg, "pos", v), setattr(box._bd, "rounded_rectangle", (i.x, i.y, i.width, i.height, dp(22)))),
+            size=lambda i, v: (setattr(box._bg, "size", v), setattr(box._bd, "rounded_rectangle", (i.x, i.y, i.width, i.height, dp(22)))),
+        )
+        t_lbl = Label(text="Turning off StoryBox...", font_name=FONT_DISPLAY, color=THEME["text"], font_size="20sp", bold=True, halign="center")
+        t_lbl.bind(size=lambda i, v: setattr(i, "text_size", v))
+        s_lbl = Label(text="Wait until the green light stops blinking before unplugging.", font_name=FONT_BODY, color=THEME["muted"], font_size="13sp", halign="center")
+        s_lbl.bind(size=lambda i, v: setattr(i, "text_size", v))
+        box.add_widget(t_lbl)
+        box.add_widget(s_lbl)
+        notice.add_widget(box)
+        notice.open()
+
+        if self.audio:
+            self.audio.shutdown()
+
+        def _run_halt(_dt: float) -> None:
+            if sys.platform.startswith("linux"):
+                try:
+                    subprocess.Popen(["sudo", "-n", "poweroff"])
+                    return
+                except Exception:
+                    pass
+            self.stop()
+
+        Clock.schedule_once(_run_halt, 0.5)
 
     def _mount_main_screens(self) -> None:
         if not self.sm or self.shelf_screen is not None:
@@ -1433,5 +1674,7 @@ class StoryBoxApp(App):
             self.sm.current = "shelf"
 
     def on_stop(self) -> None:
+        if self._idle_ev is not None:
+            self._idle_ev.cancel()
         if self.audio:
             self.audio.shutdown()

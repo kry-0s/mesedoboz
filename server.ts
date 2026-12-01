@@ -300,6 +300,15 @@ async function startServer() {
     }
   });
 
+  app.post('/api/system/poweroff', (_req, res) => {
+    res.json({
+      ok: true,
+      preview: true,
+      message:
+        'StoryBox power-off requested. On the Raspberry Pi, wait until the green light stops blinking before unplugging.',
+    });
+  });
+
   // Generate SVG QR code for the local Wi-Fi Parent Portal URL
   app.get('/api/parent-qr', async (req, res) => {
     try {

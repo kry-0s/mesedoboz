@@ -51,6 +51,7 @@ def main() -> None:
             audio=audio,
             wm8960=wm8960,
             on_ui_refresh=kivy_app_holder[0].schedule_refresh,
+            on_poweroff=kivy_app_holder[0].trigger_poweroff,
         )
         uvicorn.run(web_app, host="0.0.0.0", port=WEB_PORT, log_level="warning")
 

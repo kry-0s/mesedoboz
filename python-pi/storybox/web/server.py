@@ -28,6 +28,7 @@ def create_web_app(
     audio: AudioEngine,
     wm8960: Wm8960Controller,
     on_ui_refresh: Callable[[], None],
+    on_poweroff: Optional[Callable[[], None]] = None,
 ) -> FastAPI:
     app = FastAPI(title="StoryBox Parent Portal")
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -128,5 +129,27 @@ def create_web_app(
         library.delete_collection(collection_id)
         on_ui_refresh()
         return {"ok": True}
+
+    @app.post("/api/system/poweroff")
+    def system_poweroff():
+        if on_poweroff is not None:
+            on_poweroff()
+        else:
+            import subprocess
+            import threading
+
+            audio.shutdown()
+
+            def _halt() -> None:
+                try:
+                    subprocess.Popen(["sudo", "-n", "poweroff"])
+                except Exception:
+                    pass
+
+            threading.Timer(0.5, _halt).start()
+        return {
+            "ok": True,
+            "message": "StoryBox is turning off. Wait until the green light stops blinking before unplugging.",
+        }
 
     return app

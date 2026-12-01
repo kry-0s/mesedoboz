@@ -47,6 +47,18 @@ python3 -m venv --system-site-packages "$VENV_DIR"
 # Grant display (DRM/KMS), touch (/dev/input), audio (WM8960), and tty1 permissions
 sudo usermod -aG video,render,input,audio,tty "$USER_NAME" || true
 
+# Allow StoryBox to dim/sleep the 5" Touch Display 2 backlight without root
+sudo tee /etc/udev/rules.d/99-storybox-backlight.rules >/dev/null <<'EOF'
+SUBSYSTEM=="backlight", ACTION=="add|change", RUN+="/bin/chgrp video /sys%p/brightness /sys%p/bl_power", RUN+="/bin/chmod g+w /sys%p/brightness /sys%p/bl_power"
+EOF
+sudo udevadm control --reload-rules 2>/dev/null || true
+sudo udevadm trigger --subsystem-match=backlight 2>/dev/null || true
+
+# Allow passwordless shutdown from the StoryBox UI and Parent Portal
+echo "$USER_NAME ALL=(root) NOPASSWD: /sbin/poweroff, /usr/sbin/poweroff" | sudo tee /etc/sudoers.d/storybox-power >/dev/null
+sudo chmod 0440 /etc/sudoers.d/storybox-power
+sudo visudo -cf /etc/sudoers.d/storybox-power
+
 # Ensure OS Lite stays in console target and does not block boot waiting on Wi-Fi
 sudo systemctl set-default multi-user.target
 sudo systemctl disable NetworkManager-wait-online.service 2>/dev/null || true

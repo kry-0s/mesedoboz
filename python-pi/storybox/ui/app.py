@@ -4,7 +4,6 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
-import time
 from typing import TYPE_CHECKING, Callable, Optional
 
 from kivy.app import App
@@ -374,66 +373,26 @@ class VectorIcon(Widget):
                 Line(points=[cx, cy + r * 0.12, cx, cy + r * 1.05], width=lw, cap="round")
 
 
-class _BacklightController:
-    """Controls Raspberry Pi Touch Display 2 backlight via /sys/class/backlight/*."""
-
-    def __init__(self) -> None:
-        self.asleep = False
-        self._devices: list[tuple[Path, int]] = []
-        self._saved_brightness: dict[Path, int] = {}
-        base = Path("/sys/class/backlight")
-        if base.exists():
-            for dev in sorted(base.iterdir()):
-                bright_file = dev / "brightness"
-                max_file = dev / "max_brightness"
-                if bright_file.exists():
-                    max_val = 255
-                    try:
-                        if max_file.exists():
-                            max_val = max(1, int(max_file.read_text().strip()))
-                    except Exception:
-                        pass
-                    self._devices.append((dev, max_val))
-
-    def sleep(self) -> None:
-        if self.asleep:
-            return
-        self.asleep = True
-        for dev, max_val in self._devices:
-            bright_file = dev / "brightness"
-            bl_power = dev / "bl_power"
+def _ensure_backlight_awake() -> None:
+    """Ensure the Raspberry Pi Touch Display 2 backlight is powered on."""
+    base = Path("/sys/class/backlight")
+    if not base.exists():
+        return
+    for dev in sorted(base.iterdir()):
+        bright_file = dev / "brightness"
+        max_file = dev / "max_brightness"
+        bl_power = dev / "bl_power"
+        if bl_power.exists():
             try:
-                cur = int(bright_file.read_text().strip())
-                self._saved_brightness[dev] = cur if cur > 0 else max_val
-            except Exception:
-                self._saved_brightness[dev] = max_val
-            try:
-                bright_file.write_text("0")
+                bl_power.write_text("0")
             except Exception:
                 pass
-            if bl_power.exists():
-                try:
-                    bl_power.write_text("1")
-                except Exception:
-                    pass
-
-    def wake(self) -> None:
-        if not self.asleep:
-            return
-        self.asleep = False
-        for dev, max_val in self._devices:
-            bright_file = dev / "brightness"
-            bl_power = dev / "bl_power"
-            if bl_power.exists():
-                try:
-                    bl_power.write_text("0")
-                except Exception:
-                    pass
-            restore = self._saved_brightness.get(dev, max_val)
-            if restore <= 0:
-                restore = max_val
+        if bright_file.exists():
             try:
-                bright_file.write_text(str(restore))
+                cur = int(bright_file.read_text().strip())
+                if cur <= 0:
+                    max_val = int(max_file.read_text().strip()) if max_file.exists() else 255
+                    bright_file.write_text(str(max(1, max_val)))
             except Exception:
                 pass
 
@@ -1459,8 +1418,6 @@ class SplashScreen(Screen):
 
 
 class StoryBoxApp(App):
-    SLEEP_TIMEOUT_SEC = 120.0
-
     def __init__(
         self,
         db: StoryBoxDB,
@@ -1478,17 +1435,13 @@ class StoryBoxApp(App):
         self.splash_screen: Optional[SplashScreen] = None
         self.shelf_screen: Optional[ShelfScreen] = None
         self.player_screen: Optional[NowPlayingScreen] = None
-        self._backlight = _BacklightController()
-        self._last_touch_ts = time.monotonic()
         self._powering_off = False
         self._power_modal: Optional[ModalView] = None
-        self._idle_ev = None
 
     def build(self):
         self.title = "StoryBox"
         self.sm = ScreenManager(transition=FadeTransition(duration=0.14))
-        Window.bind(on_touch_down=self._on_window_touch)
-        self._idle_ev = Clock.schedule_interval(self._check_idle_sleep, 2.0)
+        _ensure_backlight_awake()
 
         if self.library is not None and self.audio is not None:
             self._mount_main_screens()
@@ -1500,19 +1453,6 @@ class StoryBoxApp(App):
             if self._on_ui_ready:
                 Clock.schedule_once(lambda _dt: self._on_ui_ready(), 0.02)
         return self.sm
-
-    def _on_window_touch(self, _window, _touch) -> bool:
-        self._last_touch_ts = time.monotonic()
-        if self._backlight.asleep:
-            self._backlight.wake()
-            return True
-        return False
-
-    def _check_idle_sleep(self, _dt: float) -> None:
-        if self._powering_off or self._backlight.asleep:
-            return
-        if time.monotonic() - self._last_touch_ts >= self.SLEEP_TIMEOUT_SEC:
-            self._backlight.sleep()
 
     def confirm_poweroff(self) -> None:
         if self._powering_off or self._power_modal is not None:
@@ -1590,7 +1530,6 @@ class StoryBoxApp(App):
         self._powering_off = True
         if self._power_modal is not None:
             self._power_modal.dismiss()
-        self._backlight.wake()
 
         notice = ModalView(size_hint=(0.72, None), height=dp(160), auto_dismiss=False, background_color=(0, 0, 0, 0.86))
         box = BoxLayout(orientation="vertical", padding=dp(18), spacing=dp(8))
@@ -1716,7 +1655,5 @@ class StoryBoxApp(App):
             self.sm.current = "shelf"
 
     def on_stop(self) -> None:
-        if self._idle_ev is not None:
-            self._idle_ev.cancel()
         if self.audio:
             self.audio.shutdown()

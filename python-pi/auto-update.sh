@@ -26,8 +26,12 @@ fi
 # Never let file permission drift (e.g. chmod +x) block git pull
 run_as_user git -C "$REPO_DIR" config core.fileMode false || true
 
-# Ensure backlight sleep/wake and passwordless poweroff rules are present (needed after OTA updates)
+# Ensure backlight stays awake, console blanking is disabled, and passwordless poweroff rule is present
 if [ "$(id -u)" -eq 0 ]; then
+  if [ -f /boot/firmware/cmdline.txt ] && ! grep -qw "consoleblank=0" /boot/firmware/cmdline.txt; then
+    sed -i "s/$/ consoleblank=0/" /boot/firmware/cmdline.txt || true
+  fi
+
   if [ ! -f /etc/udev/rules.d/99-storybox-backlight.rules ]; then
     cat >/etc/udev/rules.d/99-storybox-backlight.rules <<'EOF'
 SUBSYSTEM=="backlight", ACTION=="add|change", RUN+="/bin/chgrp video /sys%p/brightness /sys%p/bl_power", RUN+="/bin/chmod g+w /sys%p/brightness /sys%p/bl_power"

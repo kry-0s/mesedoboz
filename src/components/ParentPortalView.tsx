@@ -627,7 +627,7 @@ export function ParentPortalView({ onBackToKiosk }: ParentPortalViewProps) {
                 <div>
                   <p className="font-semibold text-[#1E242B] dark:text-[#F2EFE9]">Device Power</p>
                   <p className="text-[11px] text-[#5C6672] dark:text-[#9AA5B4]">
-                    Screen auto-sleeps after 2 min · safe shutdown before unplugging
+                    Safe shutdown before unplugging
                   </p>
                 </div>
                 {confirmPowerOff ? (

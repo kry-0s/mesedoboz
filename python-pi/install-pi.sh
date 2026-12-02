@@ -74,7 +74,7 @@ if [ -f /boot/firmware/config.txt ]; then
   grep -q '^boot_delay=' /boot/firmware/config.txt || echo 'boot_delay=0' | sudo tee -a /boot/firmware/config.txt >/dev/null
 fi
 if [ -f /boot/firmware/cmdline.txt ]; then
-  for opt in quiet splash loglevel=3 logo.nologo vt.global_cursor_default=0; do
+  for opt in quiet splash loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0; do
     if ! grep -qw "$opt" /boot/firmware/cmdline.txt; then
       sudo sed -i "s/$/ $opt/" /boot/firmware/cmdline.txt
     fi

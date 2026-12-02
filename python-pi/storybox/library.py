@@ -4,6 +4,7 @@ import math
 import re
 import shutil
 import struct
+import threading
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -126,8 +127,8 @@ def _ensure_fast_cover(source_path: Path, collection_id: str) -> Path:
             if max(im.size) <= 420 and source_path.suffix.lower() in (".jpg", ".jpeg", ".png"):
                 return source_path
             im = ImageOps.exif_transpose(im).convert("RGB")
-            im.thumbnail((384, 384), Image.Resampling.LANCZOS)
-            im.save(thumb, format="JPEG", quality=88, optimize=True)
+            im.thumbnail((384, 384), Image.Resampling.BILINEAR)
+            im.save(thumb, format="JPEG", quality=86)
             return thumb
     except Exception:
         return source_path
@@ -163,8 +164,8 @@ def _extract_embedded_cover(audio_path: Path, collection_id: str) -> Optional[Pa
         out = safe_resolve_under(COVERS_DIR, f"{collection_id}-embedded.jpg")
         with Image.open(io.BytesIO(raw_bytes)) as im:
             im = ImageOps.exif_transpose(im).convert("RGB")
-            im.thumbnail((384, 384), Image.Resampling.LANCZOS)
-            im.save(out, format="JPEG", quality=88, optimize=True)
+            im.thumbnail((384, 384), Image.Resampling.BILINEAR)
+            im.save(out, format="JPEG", quality=86)
         return out
     except Exception:
         return None
@@ -173,6 +174,7 @@ def _extract_embedded_cover(audio_path: Path, collection_id: str) -> Optional[Pa
 class LibraryManager:
     def __init__(self, db: StoryBoxDB) -> None:
         self.db = db
+        self._scan_lock = threading.Lock()
         self.collections: List[Collection] = []
         MEDIA_DIR.mkdir(parents=True, exist_ok=True)
         COVERS_DIR.mkdir(parents=True, exist_ok=True)
@@ -216,6 +218,10 @@ class LibraryManager:
             self.db.upsert_override(folder, title=title, author=author, kind=kind, cover_path=str(cover))
 
     def scan(self) -> List[Collection]:
+        with self._scan_lock:
+            return self._scan_unlocked()
+
+    def _scan_unlocked(self) -> List[Collection]:
         overrides = self.db.get_overrides()
         track_cache = self.db.get_all_track_cache()
         cache_updates = []

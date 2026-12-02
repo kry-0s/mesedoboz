@@ -165,6 +165,110 @@ async function startServer() {
     },
   );
 
+  app.post('/api/upload/init', async (req, res) => {
+    try {
+      const existingId = typeof req.body?.collectionId === 'string' ? req.body.collectionId.trim() : '';
+      const newTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+      const author = typeof req.body?.author === 'string' ? req.body.author.trim() : '';
+      const kind: CollectionKind = req.body?.kind === 'music' ? 'music' : 'audiobook';
+
+      let folderName = '';
+      if (existingId && existingId !== 'new' && getCollectionById(existingId)) {
+        folderName = getCollectionById(existingId)!.folderName;
+      } else {
+        folderName = sanitizeSlug(newTitle || `story-${Date.now()}`);
+      }
+
+      const targetDir = safeResolveUnder(MEDIA_DIR, folderName);
+      await fsp.mkdir(targetDir, { recursive: true });
+
+      if ((!existingId || existingId === 'new') && (newTitle || author)) {
+        await saveCollectionOverride(folderName, {
+          ...(newTitle ? { title: newTitle } : {}),
+          ...(author ? { author } : {}),
+          kind,
+          isStarter: false,
+        });
+      }
+      res.json({ ok: true, collectionId: folderName });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Upload init failed' });
+    }
+  });
+
+  app.post(
+    '/api/upload/file',
+    express.raw({ type: 'application/octet-stream', limit: '512mb' }),
+    async (req, res) => {
+      try {
+        const collectionId = typeof req.query.collectionId === 'string' ? req.query.collectionId.trim() : '';
+        const filenameRaw = typeof req.query.filename === 'string' ? req.query.filename : 'track.mp3';
+        if (!collectionId || !Buffer.isBuffer(req.body) || req.body.length === 0) {
+          res.status(400).json({ error: 'Invalid raw upload payload' });
+          return;
+        }
+        const safeFilename = path.basename(filenameRaw).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+        const targetDir = safeResolveUnder(MEDIA_DIR, collectionId);
+        await fsp.mkdir(targetDir, { recursive: true });
+        const targetPath = safeResolveUnder(targetDir, safeFilename);
+        await fsp.writeFile(targetPath, req.body);
+        res.json({ ok: true, filename: safeFilename, bytes: req.body.length });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Raw file write failed' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/upload/cover',
+    express.raw({ type: 'application/octet-stream', limit: '32mb' }),
+    async (req, res) => {
+      try {
+        const collectionId = typeof req.query.collectionId === 'string' ? req.query.collectionId.trim() : '';
+        const filenameRaw = typeof req.query.filename === 'string' ? req.query.filename : 'cover.jpg';
+        if (!collectionId || !Buffer.isBuffer(req.body) || req.body.length === 0) {
+          res.status(400).json({ error: 'Invalid cover payload' });
+          return;
+        }
+        const ext = path.extname(filenameRaw).toLowerCase() || '.jpg';
+        const coverFilename = `${collectionId}-custom-${Date.now()}${ext}`;
+        const coverPath = safeResolveUnder(COVERS_DIR, coverFilename);
+        await fsp.writeFile(coverPath, req.body);
+        res.json({ ok: true, coverUrl: `/api/media/cover/${encodeURIComponent(coverFilename)}` });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Cover upload failed' });
+      }
+    },
+  );
+
+  app.post('/api/upload/complete', async (req, res) => {
+    try {
+      const collectionId = typeof req.body?.collectionId === 'string' ? req.body.collectionId.trim() : '';
+      const newTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+      const author = typeof req.body?.author === 'string' ? req.body.author.trim() : '';
+      const kindPatch =
+        req.body?.kind === 'music' || req.body?.kind === 'audiobook' ? (req.body.kind as CollectionKind) : undefined;
+      const coverUrl = typeof req.body?.coverUrl === 'string' ? req.body.coverUrl : undefined;
+      if (!collectionId) {
+        res.status(400).json({ error: 'collectionId required' });
+        return;
+      }
+      if (newTitle || author || coverUrl || kindPatch) {
+        await saveCollectionOverride(collectionId, {
+          ...(newTitle ? { title: newTitle } : {}),
+          ...(author ? { author } : {}),
+          ...(kindPatch ? { kind: kindPatch } : {}),
+          ...(coverUrl ? { coverUrl } : {}),
+          isStarter: false,
+        });
+      }
+      const collections = await scanLibrary();
+      res.json({ ok: true, collectionId, collections });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Finalize failed' });
+    }
+  });
+
   // Update collection metadata or replace cover art
   app.patch('/api/collections/:id', upload.single('coverFile'), async (req, res) => {
     try {

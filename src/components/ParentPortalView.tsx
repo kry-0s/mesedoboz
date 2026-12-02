@@ -106,6 +106,37 @@ export function ParentPortalView({ onBackToKiosk }: ParentPortalViewProps) {
     setStatusBanner(null);
   };
 
+  const uploadRawBinary = (
+    url: string,
+    file: File,
+    onProgress?: (loaded: number, total: number) => void,
+  ): Promise<{ coverUrl?: string }> =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.upload.addEventListener('progress', (ev) => {
+        if (ev.lengthComputable && onProgress) {
+          onProgress(ev.loaded, ev.total);
+        }
+      });
+      xhr.addEventListener('load', () => {
+        let data: { error?: string; coverUrl?: string } = {};
+        try {
+          data = JSON.parse(xhr.responseText || '{}');
+        } catch {
+          // ignore non-json
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(data);
+        } else {
+          reject(new Error(data.error || 'Upload failed'));
+        }
+      });
+      xhr.addEventListener('error', () => reject(new Error('Network error during upload')));
+      xhr.send(file);
+    });
+
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedAudioFiles.length === 0) {
@@ -113,52 +144,67 @@ export function ParentPortalView({ onBackToKiosk }: ParentPortalViewProps) {
       return;
     }
 
+    const totalBytes = Math.max(
+      1,
+      selectedAudioFiles.reduce((acc, f) => acc + f.size, 0) + (selectedCoverFile ? selectedCoverFile.size : 0),
+    );
+    let completedBytes = 0;
+
     setUploading(true);
-    setUploadProgress({ loaded: 0, total: 0, percent: 0 });
+    setUploadProgress({ loaded: 0, total: totalBytes, percent: 0 });
     setStatusBanner(null);
     try {
-      const form = new FormData();
-      if (targetMode !== 'new') {
-        form.append('collectionId', targetMode);
-      } else {
-        form.append('title', newTitle.trim() || 'New Story');
-        form.append('author', newAuthor.trim() || 'Parent Upload');
-        form.append('kind', newKind);
+      const initRes = await fetch('/api/upload/init', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          collectionId: targetMode,
+          title: targetMode === 'new' ? newTitle.trim() || 'New Story' : '',
+          author: targetMode === 'new' ? newAuthor.trim() || 'Parent Upload' : '',
+          kind: newKind,
+        }),
+      });
+      const initData = (await initRes.json()) as { collectionId?: string; error?: string };
+      if (!initRes.ok || !initData.collectionId) {
+        throw new Error(initData.error || 'Could not start upload');
       }
+      const resolvedId = initData.collectionId;
+
       for (const file of selectedAudioFiles) {
-        form.append('audioFiles', file);
+        const url = `/api/upload/file?collectionId=${encodeURIComponent(resolvedId)}&filename=${encodeURIComponent(file.name)}`;
+        await uploadRawBinary(url, file, (loaded) => {
+          const overall = Math.min(totalBytes, completedBytes + loaded);
+          const percent = Math.min(99, Math.round((overall / totalBytes) * 100));
+          setUploadProgress({ loaded: overall, total: totalBytes, percent });
+        });
+        completedBytes += file.size;
       }
+
+      let coverUrl: string | undefined;
       if (selectedCoverFile) {
-        form.append('coverFile', selectedCoverFile);
+        const covUrl = `/api/upload/cover?collectionId=${encodeURIComponent(resolvedId)}&filename=${encodeURIComponent(selectedCoverFile.name)}`;
+        const covData = await uploadRawBinary(covUrl, selectedCoverFile);
+        coverUrl = covData.coverUrl;
+      }
+
+      setUploadProgress({ loaded: totalBytes, total: totalBytes, percent: 100 });
+      const finRes = await fetch('/api/upload/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          collectionId: resolvedId,
+          title: targetMode === 'new' ? newTitle.trim() || 'New Story' : '',
+          author: targetMode === 'new' ? newAuthor.trim() || 'Parent Upload' : '',
+          kind: targetMode === 'new' ? newKind : undefined,
+          coverUrl,
+        }),
+      });
+      if (!finRes.ok) {
+        const finErr = (await finRes.json().catch(() => ({}))) as { error?: string };
+        throw new Error(finErr.error || 'Finalize failed');
       }
 
       const uploadedCount = selectedAudioFiles.length;
-      await new Promise<void>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/upload');
-        xhr.upload.addEventListener('progress', (ev) => {
-          if (!ev.lengthComputable) return;
-          const percent = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
-          setUploadProgress({ loaded: ev.loaded, total: ev.total, percent });
-        });
-        xhr.addEventListener('load', () => {
-          let data: { error?: string } = {};
-          try {
-            data = JSON.parse(xhr.responseText || '{}');
-          } catch {
-            // ignore non-json
-          }
-          if (xhr.status >= 200 && xhr.status < 300) {
-            setUploadProgress((prev) => (prev ? { ...prev, percent: 100 } : { loaded: 1, total: 1, percent: 100 }));
-            resolve();
-          } else {
-            reject(new Error(data.error || 'Upload failed'));
-          }
-        });
-        xhr.addEventListener('error', () => reject(new Error('Network error during upload')));
-        xhr.send(form);
-      });
-
       setSelectedAudioFiles([]);
       setSelectedCoverFile(null);
       setNewTitle('');

@@ -68,6 +68,15 @@ sudo systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
 sudo systemctl disable systemd-networkd-wait-online.service 2>/dev/null || true
 sudo systemctl disable ModemManager.service 2>/dev/null || true
 
+# Disable Wi-Fi power saving on Pi 3B+ so /parent uploads stay at full Wi-Fi speed
+if [ -d /etc/NetworkManager/conf.d ]; then
+  sudo tee /etc/NetworkManager/conf.d/storybox-wifi-powersave.conf >/dev/null <<'EOF'
+[connection]
+wifi.powersave = 2
+EOF
+fi
+command -v iw >/dev/null 2>&1 && sudo iw dev wlan0 set power_save off 2>/dev/null || true
+
 # Enable quiet splash + skip bootloader delay/rainbow screen when /boot/firmware exists
 if [ -f /boot/firmware/config.txt ]; then
   grep -q '^disable_splash=' /boot/firmware/config.txt || echo 'disable_splash=1' | sudo tee -a /boot/firmware/config.txt >/dev/null

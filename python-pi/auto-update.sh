@@ -40,6 +40,14 @@ EOF
     udevadm trigger --subsystem-match=backlight 2>/dev/null || true
   fi
 
+  if [ -d /etc/NetworkManager/conf.d ] && [ ! -f /etc/NetworkManager/conf.d/storybox-wifi-powersave.conf ]; then
+    cat >/etc/NetworkManager/conf.d/storybox-wifi-powersave.conf <<'EOF'
+[connection]
+wifi.powersave = 2
+EOF
+  fi
+  command -v iw >/dev/null 2>&1 && iw dev wlan0 set power_save off 2>/dev/null || true
+
   if [ ! -f /etc/sudoers.d/storybox-power ] || ! grep -q 'systemctl poweroff' /etc/sudoers.d/storybox-power 2>/dev/null; then
     cat >/etc/sudoers.d/storybox-power <<EOF
 Defaults:$APP_USER !requiretty

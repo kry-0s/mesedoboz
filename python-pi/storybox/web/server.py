@@ -1,7 +1,11 @@
+import asyncio
+import os
 from pathlib import Path
+import re
+import shutil
 from typing import Callable, List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -20,6 +24,72 @@ class SettingsPatch(BaseModel):
     current_volume_percent: Optional[int] = None
     audio_output: Optional[str] = None
     orientation: Optional[str] = None
+
+
+class UploadInitPayload(BaseModel):
+    collection_id: str = "new"
+    title: str = ""
+    author: str = ""
+    kind: str = "audiobook"
+
+
+class UploadCompletePayload(BaseModel):
+    collection_id: str
+    title: str = ""
+    author: str = ""
+    kind: str = "audiobook"
+    cover_path: Optional[str] = None
+
+
+def _safe_filename(name: str, fallback: str = "track.mp3") -> str:
+    base = Path(name or fallback).name
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).strip()
+    return cleaned or fallback
+
+
+def _copy_fileobj_sync(src, dest: Path) -> None:
+    tmp_dest = dest.with_name(f".{dest.name}.part")
+    try:
+        src.seek(0)
+        with open(tmp_dest, "wb", buffering=512 * 1024) as out:
+            shutil.copyfileobj(src, out, length=512 * 1024)
+        os.replace(tmp_dest, dest)
+    except Exception:
+        tmp_dest.unlink(missing_ok=True)
+        raise
+
+
+async def _stream_request_to_file(request: Request, dest: Path) -> int:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dest = dest.with_name(f".{dest.name}.part")
+    total_bytes = 0
+    buf = bytearray()
+    flush_threshold = 512 * 1024
+    out = open(tmp_dest, "wb", buffering=512 * 1024)
+    try:
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            total_bytes += len(chunk)
+            buf.extend(chunk)
+            if len(buf) >= flush_threshold:
+                data = bytes(buf)
+                buf.clear()
+                await asyncio.to_thread(out.write, data)
+        if buf:
+            await asyncio.to_thread(out.write, bytes(buf))
+        await asyncio.to_thread(out.close)
+        out = None
+        await asyncio.to_thread(os.replace, tmp_dest, dest)
+        return total_bytes
+    except Exception:
+        if out is not None:
+            try:
+                out.close()
+            except Exception:
+                pass
+        tmp_dest.unlink(missing_ok=True)
+        raise
 
 
 def create_web_app(
@@ -57,10 +127,83 @@ def create_web_app(
         return FileResponse(str(col.cover_path))
 
     @app.post("/api/scan")
-    def rescan_media():
-        library.scan()
+    async def rescan_media():
+        await asyncio.to_thread(library.scan)
         on_ui_refresh()
         return {"ok": True, "count": len(library.collections)}
+
+    def _resolve_upload_folder(collection_id: str, title: str) -> tuple[str, bool]:
+        existing = library.get_by_id(collection_id) if collection_id != "new" else None
+        if existing:
+            return existing.folder_name, True
+        folder_name = sanitize_slug(title.strip() or f"story-{len(library.collections) + 1}")
+        return folder_name, False
+
+    @app.post("/api/upload/init")
+    def upload_init(payload: UploadInitPayload):
+        folder_name, is_existing = _resolve_upload_folder(payload.collection_id, payload.title)
+        target_dir = safe_resolve_under(MEDIA_DIR, folder_name)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        if not is_existing and (payload.title.strip() or payload.author.strip()):
+            db.upsert_override(
+                folder_name,
+                title=payload.title.strip() or None,
+                author=payload.author.strip() or None,
+                kind=payload.kind if payload.kind in ("audiobook", "music") else "audiobook",
+            )
+        return {"ok": True, "collection_id": folder_name}
+
+    @app.post("/api/upload/file")
+    async def upload_raw_file(
+        request: Request,
+        collection_id: str = Query(...),
+        filename: str = Query("track.mp3"),
+    ):
+        folder_name = collection_id.strip()
+        if not folder_name or folder_name in (".", "..") or "/" in folder_name or "\\" in folder_name:
+            raise HTTPException(status_code=400, detail="Invalid collection_id")
+        target_dir = safe_resolve_under(MEDIA_DIR, folder_name)
+        safe_name = _safe_filename(filename, "track.mp3")
+        dest = safe_resolve_under(target_dir, safe_name)
+        written = await _stream_request_to_file(request, dest)
+        if written <= 0:
+            dest.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail="Empty audio upload")
+        return {"ok": True, "filename": safe_name, "bytes": written}
+
+    @app.post("/api/upload/cover")
+    async def upload_raw_cover(
+        request: Request,
+        collection_id: str = Query(...),
+        filename: str = Query("cover.jpg"),
+    ):
+        folder_name = _safe_filename(collection_id, "story")
+        safe_name = _safe_filename(filename, "cover.jpg")
+        ext = Path(safe_name).suffix.lower() or ".jpg"
+        cover_dest = safe_resolve_under(COVERS_DIR, f"{folder_name}-custom{ext}")
+        written = await _stream_request_to_file(request, cover_dest)
+        if written <= 0:
+            cover_dest.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail="Empty cover upload")
+        return {"ok": True, "cover_path": str(cover_dest)}
+
+    @app.post("/api/upload/complete")
+    async def upload_complete(payload: UploadCompletePayload):
+        folder_name = payload.collection_id.strip()
+        if not folder_name:
+            raise HTTPException(status_code=400, detail="collection_id required")
+        safe_resolve_under(MEDIA_DIR, folder_name)
+        if payload.title.strip() or payload.author.strip() or payload.cover_path or payload.kind in ("audiobook", "music"):
+            db.upsert_override(
+                folder_name,
+                title=payload.title.strip() or None,
+                author=payload.author.strip() or None,
+                kind=payload.kind if payload.kind in ("audiobook", "music") else None,
+                cover_path=payload.cover_path,
+            )
+        await asyncio.to_thread(library.scan)
+        on_ui_refresh()
+        return {"ok": True, "collection_id": folder_name}
 
     @app.post("/api/upload")
     async def upload_media(
@@ -74,29 +217,23 @@ def create_web_app(
         if not audio_files:
             raise HTTPException(status_code=400, detail="No audio files provided")
 
-        existing = library.get_by_id(collection_id) if collection_id != "new" else None
-        if existing:
-            folder_name = existing.folder_name
-        else:
-            folder_name = sanitize_slug(title.strip() or f"story-{len(library.collections) + 1}")
-
+        folder_name, is_existing = _resolve_upload_folder(collection_id, title)
         target_dir = safe_resolve_under(MEDIA_DIR, folder_name)
         target_dir.mkdir(parents=True, exist_ok=True)
 
         for uf in audio_files:
-            safe_name = Path(uf.filename or "track.mp3").name
+            safe_name = _safe_filename(uf.filename or "track.mp3", "track.mp3")
             dest = safe_resolve_under(target_dir, safe_name)
-            data = await uf.read()
-            dest.write_bytes(data)
+            await asyncio.to_thread(_copy_fileobj_sync, uf.file, dest)
 
         saved_cover_path: Optional[str] = None
         if cover_file and cover_file.filename:
             ext = Path(cover_file.filename).suffix.lower() or ".jpg"
             cover_dest = safe_resolve_under(COVERS_DIR, f"{folder_name}-custom{ext}")
-            cover_dest.write_bytes(await cover_file.read())
+            await asyncio.to_thread(_copy_fileobj_sync, cover_file.file, cover_dest)
             saved_cover_path = str(cover_dest)
 
-        if not existing or title.strip() or author.strip() or saved_cover_path:
+        if not is_existing or title.strip() or author.strip() or saved_cover_path:
             db.upsert_override(
                 folder_name,
                 title=title.strip() or None,
@@ -105,7 +242,7 @@ def create_web_app(
                 cover_path=saved_cover_path,
             )
 
-        library.scan()
+        await asyncio.to_thread(library.scan)
         on_ui_refresh()
         return {"ok": True, "collection_id": folder_name}
 

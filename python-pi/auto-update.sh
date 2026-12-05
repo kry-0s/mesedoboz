@@ -56,6 +56,25 @@ EOF
     chmod 0440 /etc/sudoers.d/storybox-power
     visudo -cf /etc/sudoers.d/storybox-power >/dev/null || rm -f /etc/sudoers.d/storybox-power
   fi
+
+  KIOSK_UNIT="/etc/systemd/system/storybox-kiosk.service"
+  UPDATER_UNIT="/etc/systemd/system/storybox-updater.service"
+  SYSTEMD_CHANGED=0
+  if [ -f "$UPDATER_UNIT" ] && grep -q '^Type=oneshot$' "$UPDATER_UNIT"; then
+    sed -i 's/^Type=oneshot$/Type=simple/' "$UPDATER_UNIT"
+    SYSTEMD_CHANGED=1
+  fi
+  if [ -f "$KIOSK_UNIT" ] && ! grep -q 'goodix-touch-reset\.service' "$KIOSK_UNIT"; then
+    sed -i 's|^After=.*|After=local-fs.target sound.target multi-user.target goodix-touch-reset.service|' "$KIOSK_UNIT"
+    sed -i 's|^WantedBy=multi-user\.target$|WantedBy=graphical.target|' "$KIOSK_UNIT"
+    systemctl set-default graphical.target >/dev/null 2>&1 || true
+    systemctl disable storybox-kiosk.service >/dev/null 2>&1 || true
+    systemctl enable storybox-kiosk.service >/dev/null 2>&1 || true
+    SYSTEMD_CHANGED=1
+  fi
+  if [ "$SYSTEMD_CHANGED" -eq 1 ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
 fi
 
 # Wait up to 25 seconds for Wi-Fi / DNS to become reachable; exit cleanly if offline

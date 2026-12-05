@@ -62,8 +62,8 @@ EOF
 sudo chmod 0440 /etc/sudoers.d/storybox-power
 sudo visudo -cf /etc/sudoers.d/storybox-power
 
-# Ensure OS Lite stays in console target and does not block boot waiting on Wi-Fi
-sudo systemctl set-default multi-user.target
+# Ensure OS Lite stays in non-desktop target and does not block boot waiting on Wi-Fi
+sudo systemctl set-default graphical.target
 sudo systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
 sudo systemctl disable systemd-networkd-wait-online.service 2>/dev/null || true
 sudo systemctl disable ModemManager.service 2>/dev/null || true
@@ -119,7 +119,7 @@ sudo rm -f /etc/systemd/system/storybox-kiosk.service
 sudo tee /etc/systemd/system/storybox-kiosk.service >/dev/null <<EOF
 [Unit]
 Description=StoryBox Kid MP3 & Audiobook Player (Kivy + FastAPI)
-After=local-fs.target sound.target
+After=local-fs.target sound.target multi-user.target goodix-touch-reset.service
 Conflicts=getty@tty1.service
 
 [Service]
@@ -146,7 +146,7 @@ Restart=always
 RestartSec=2
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=graphical.target
 EOF
 
 # Ignore file permission changes so git pull never aborts after chmod +x
@@ -161,7 +161,7 @@ Description=StoryBox GitHub Auto-Updater (Background)
 After=network.target
 
 [Service]
-Type=oneshot
+Type=simple
 WorkingDirectory=$APP_DIR
 Environment=STORYBOX_DIR=$APP_DIR
 Environment=STORYBOX_USER=$USER_NAME

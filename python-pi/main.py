@@ -7,12 +7,29 @@ os.environ.setdefault("KIVY_METRICS_DENSITY", "1.65")
 # Configure Kivy BEFORE importing any kivy.core.window / App modules
 if os.environ.get("STORYBOX_WINDOWED") != "1":
     from kivy.config import Config
+    from storybox.touch_input import select_touch_provider, wait_for_touch_event_device
 
     Config.set("graphics", "fullscreen", "auto")
     Config.set("graphics", "show_cursor", "0")
     Config.set("graphics", "rotation", os.environ.get("STORYBOX_ROTATION", "90"))
-    Config.set("input", "mouse", "mouse,disable_multitouch")
     Config.set("kivy", "exit_on_escape", "0")
+
+    # Clear any stale hardcoded /dev/input/eventX entries loaded from ~/.kivy/config.ini
+    if Config.has_section("input"):
+        for opt in list(Config.options("input")):
+            Config.remove_option("input", opt)
+
+    touch_dev = wait_for_touch_event_device(timeout_sec=3.0)
+    if touch_dev:
+        touch_provider = select_touch_provider()
+        Config.set("input", "mouse", "mouse,disable_on_activity,disable_multitouch")
+        Config.set("input", "touchscreen", f"{touch_provider},{touch_dev}")
+        print(f"[storybox] Touch input bound: {touch_provider},{touch_dev}", flush=True)
+    else:
+        Config.set("input", "mouse", "mouse,disable_on_activity,disable_multitouch")
+        Config.set("input", "mtdev_%(name)s", "probesysfs,provider=mtdev")
+        Config.set("input", "hid_%(name)s", "probesysfs,provider=hidinput")
+        print("[storybox] Touch input fallback: probesysfs", flush=True)
 
 from storybox.config import WEB_PORT
 from storybox.db import StoryBoxDB

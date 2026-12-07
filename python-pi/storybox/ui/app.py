@@ -760,10 +760,18 @@ class CollectionTile(ButtonBehavior, BoxLayout):
         is_current: bool,
         is_playing: bool,
         progress_pct: float,
-        row_height: float,
+        tile_width: float,
+        tile_height: float,
         on_tap,
     ) -> None:
-        super().__init__(orientation="vertical", padding=dp(8), spacing=dp(5), size_hint_y=None, height=row_height)
+        super().__init__(
+            orientation="vertical",
+            padding=dp(8),
+            spacing=dp(5),
+            size_hint=(None, None),
+            size=(tile_width, tile_height),
+            pos_hint={"center_y": 0.5},
+        )
         self.collection = collection
         self.on_tap = on_tap
         self._tile_index = tile_index
@@ -966,16 +974,23 @@ class ShelfScreen(Screen):
         self.header_wrap.add_widget(self.header_card)
         root.add_widget(self.header_wrap)
 
-        # Scrollable Cover-Art Grid
-        self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(4))
-        self.grid = GridLayout(
-            cols=3,
-            spacing=dp(14),
-            padding=[dp(14), dp(8), dp(14), dp(22)],
-            size_hint_y=None,
-            col_force_default=True,
+        # Horizontal Scrollable Cover-Art Shelf
+        self.scroll = ScrollView(
+            do_scroll_x=True,
+            do_scroll_y=False,
+            bar_width=0,
+            scroll_type=["content"],
+            scroll_timeout=220,
+            scroll_distance=dp(14),
+            smooth_scroll_end=10,
         )
-        self.grid.bind(minimum_height=self.grid.setter("height"))
+        self.grid = BoxLayout(
+            orientation="horizontal",
+            spacing=dp(14),
+            padding=[dp(14), dp(8), dp(14), dp(18)],
+            size_hint=(None, 1),
+        )
+        self.grid.bind(minimum_width=self.grid.setter("width"))
         self.scroll.add_widget(self.grid)
         root.add_widget(self.scroll)
 
@@ -984,7 +999,7 @@ class ShelfScreen(Screen):
         self._tiles: dict[str, CollectionTile] = {}
         self._rendered_sig = None
         Window.bind(size=lambda *_a: self._update_cols())
-        self.grid.bind(width=lambda *_a: self._update_cols())
+        self.scroll.bind(width=lambda *_a: self._update_cols(), height=lambda *_a: self._update_cols())
 
     def _sync_header_bar(self, *_args) -> None:
         self._hbar_bg.pos = self.header_bar.pos
@@ -992,33 +1007,34 @@ class ShelfScreen(Screen):
         self._hbar_fill.pos = self.header_bar.pos
         self._hbar_fill.size = (self.header_bar.width * (self._header_pct / 100.0), self.header_bar.height)
 
-    def _row_height(self) -> float:
+    def _tile_size(self) -> tuple[float, float]:
+        orient = self.app_ref.db.get_settings().get("orientation", "auto")
+        is_landscape = orient == "landscape" or (orient == "auto" and Window.width > Window.height)
         header_h = self.header_wrap.height if self.header_wrap.opacity > 0 else 0
-        avail = max(dp(180), Window.height - header_h - dp(22))
-        return max(dp(160), avail)
+        shelf_w = self.scroll.width if self.scroll.width > dp(100) else Window.width
+        avail_h = self.scroll.height - dp(26) if self.scroll.height > dp(100) else (Window.height - header_h - dp(26))
+        avail_h = max(dp(180), avail_h)
+
+        count = len(self.app_ref.library.collections) if self.app_ref.library else 0
+        if is_landscape:
+            divisor = 3.0 if 1 <= count <= 3 else 3.15
+            tile_w = max(dp(190), min(dp(300), (shelf_w - dp(28) - 2 * dp(14)) / divisor))
+            tile_h = min(avail_h, max(dp(180), tile_w + dp(96)))
+        else:
+            divisor = 1.0 if count <= 1 else 1.55
+            tile_w = max(dp(200), min(dp(340), (shelf_w - dp(28) - dp(14)) / divisor))
+            tile_h = min(avail_h, max(dp(220), tile_w + dp(110)))
+        return tile_w, tile_h
 
     def _resume_btn_width(self) -> float:
         return dp(180) if Window.width > Window.height else dp(116)
 
     def _update_cols(self) -> None:
-        orient = self.app_ref.db.get_settings().get("orientation", "auto")
-        if orient == "portrait":
-            cols = 2
-        elif orient == "landscape":
-            cols = 3
-        else:
-            cols = 3 if Window.width > Window.height else 2
-        cols = min(3, cols)
-        if self.grid.cols != cols:
-            self.grid.cols = cols
         if not self.resume_btn.disabled:
             self.resume_btn.size = (self._resume_btn_width(), dp(60))
-        grid_w = self.grid.width if self.grid.width > dp(100) else Window.width
-        avail_w = max(dp(160), grid_w - dp(28) - (cols - 1) * dp(14))
-        self.grid.col_default_width = avail_w / cols
-        row_h = self._row_height()
+        tile_w, tile_h = self._tile_size()
         for child in self.grid.children:
-            child.height = row_h
+            child.size = (tile_w, tile_h)
 
     def _open_resume(self) -> None:
         if self._resume_collection:
@@ -1129,7 +1145,7 @@ class ShelfScreen(Screen):
             self._rendered_sig = sig
             self._tiles.clear()
             self.grid.clear_widgets()
-            row_h = self._row_height()
+            tile_w, tile_h = self._tile_size()
             for idx, col in enumerate(collections):
                 pct = self._collection_pct(col, bookmarks)
                 is_cur = active_col is not None and active_col.id == col.id
@@ -1139,7 +1155,8 @@ class ShelfScreen(Screen):
                     is_current=is_cur,
                     is_playing=self.app_ref.audio.is_playing,
                     progress_pct=pct,
-                    row_height=row_h,
+                    tile_width=tile_w,
+                    tile_height=tile_h,
                     on_tap=self.app_ref.open_collection,
                 )
                 self._tiles[col.id] = tile

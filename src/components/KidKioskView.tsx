@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Pause, Play, Power } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext.tsx';
 import type { Collection } from '../types.ts';
@@ -65,6 +65,20 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
   const [showParentModal, setShowParentModal] = useState(false);
   const [poweringOff, setPoweringOff] = useState(false);
   const [poweredOff, setPoweredOff] = useState(false);
+  const shelfRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const el = shelfRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && el.scrollWidth > el.clientWidth) {
+        el.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [collections.length, loading]);
 
   const resumeCandidate = useMemo(() => {
     const preferredId = settings.lastPlayedCollectionId;
@@ -132,12 +146,12 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
     return <NowPlayingView onBack={() => setInNowPlaying(false)} />;
   }
 
-  const gridColsClass =
-    settings.kioskOrientation === 'portrait'
-      ? 'grid-cols-2'
-      : settings.kioskOrientation === 'landscape'
-        ? 'grid-cols-3'
-        : 'grid-cols-2 sm:grid-cols-3';
+  const isPortraitForced = settings.kioskOrientation === 'portrait';
+  const tileWidthClass = isPortraitForced
+    ? 'w-[66%] min-w-[220px] max-w-[320px]'
+    : collections.length > 0 && collections.length <= 3
+      ? 'w-[68%] sm:w-[calc((100%-2.5rem)/3)] min-w-[215px]'
+      : 'w-[68%] sm:w-[30.5%] lg:w-[29.5%] min-w-[215px] max-w-[340px]';
 
   const getBookmarkPercent = (col: Collection): number => {
     const bm = bookmarks[col.id];
@@ -180,7 +194,7 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
   const headerButtonLabel = isHeaderPlaying ? 'Pause' : hasHeaderResume ? 'Resume' : 'Play';
 
   return (
-    <div className="relative flex min-h-dvh flex-col overflow-x-clip bg-[#FFF8EE] text-[#1F2238] dark:bg-[#13172B] dark:text-[#FFFDF7]">
+    <div className="relative flex h-dvh flex-col overflow-hidden bg-[#FFF8EE] text-[#1F2238] dark:bg-[#13172B] dark:text-[#FFFDF7]">
       {/* Subtle Starlight Night Sky Wash & Twinkling Stars */}
       <div
         aria-hidden="true"
@@ -277,14 +291,14 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
         </header>
       )}
 
-      {/* Main Scrollable Storybook Shelf */}
-      <main className="relative z-10 mx-auto w-full max-w-6xl flex-1 px-4 pb-10 pt-4 sm:px-6">
+      {/* Main Horizontal Storybook Shelf */}
+      <main className="relative z-10 mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col justify-center overflow-hidden pb-3 pt-1">
         {loading ? (
-          <div className={`grid gap-4 sm:gap-5 ${gridColsClass}`}>
-            {[1, 2, 3, 4, 5, 6].map((n) => (
+          <div className="flex h-full max-h-[460px] gap-4 overflow-hidden px-4 py-2 sm:gap-5 sm:px-6">
+            {[1, 2, 3, 4].map((n) => (
               <div
                 key={n}
-                className="h-[calc(100dvh-9.5rem)] min-h-[240px] animate-pulse rounded-[26px] border-2 border-[#EAD8C0] bg-[#FFF2DF] dark:border-[#343E6E] dark:bg-[#1E2442]"
+                className="h-full w-[68%] min-w-[215px] max-w-[340px] shrink-0 animate-pulse rounded-[26px] border-2 border-[#EAD8C0] bg-[#FFF2DF] sm:w-[30.5%] dark:border-[#343E6E] dark:bg-[#1E2442]"
               />
             ))}
           </div>
@@ -323,8 +337,12 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
                 </div>
               </div>
             ) : (
-              /* Chunky Tactile Storybook Tiles */
-              <section aria-label="Story and music shelf" className={`grid gap-4 sm:gap-6 ${gridColsClass}`}>
+              /* Chunky Tactile Horizontal Storybook Carousel */
+              <section
+                ref={shelfRef}
+                aria-label="Story and music shelf"
+                className="no-scrollbar flex h-full max-h-[480px] flex-row items-center gap-4 overflow-x-auto overflow-y-hidden px-4 py-2.5 snap-x snap-mandatory scroll-px-4 touch-pan-x sm:gap-5 sm:px-6 sm:scroll-px-6"
+              >
                 {collections.map((col, idx) => {
                   const isCurrent = activeCollection?.id === col.id;
                   const pct = getLivePercent(col);
@@ -339,7 +357,7 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
                       key={col.id}
                       type="button"
                       onClick={() => handleOpenCollection(col)}
-                      className={`group flex h-[calc(100dvh-9.5rem)] min-h-[240px] flex-col overflow-hidden rounded-[26px] border-2 p-2.5 text-left transition-all active:translate-y-[4px] active:shadow-[0_2px_0_#0B0D1D] ${
+                      className={`group flex h-full min-h-0 shrink-0 snap-start flex-col overflow-hidden rounded-[26px] border-2 p-2.5 text-left transition-all active:translate-y-[4px] active:shadow-[0_2px_0_#0B0D1D] ${tileWidthClass} ${
                         theme.card
                       } ${
                         isCurrent

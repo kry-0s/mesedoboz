@@ -47,36 +47,68 @@ if TYPE_CHECKING:
 def _pick_font(*candidates: Path) -> str:
     for p in candidates:
         if p.exists() and p.stat().st_size > 1000:
+            try:
+                # Skip legacy variable TTFs whose weight axes SDL2_ttf ignores (renders as 400 Regular)
+                with p.open("rb") as fh:
+                    if b"fvar" in fh.read(512):
+                        continue
+            except OSError:
+                continue
             return str(p)
     return ""
 
 
-def _register_fonts() -> tuple[str, str]:
+def _register_fonts() -> tuple[str, str, str, str]:
     fonts_dir = Path(__file__).resolve().parent / "fonts"
     sys_quicksand_bold = Path("/usr/share/fonts/truetype/quicksand/Quicksand-Bold.ttf")
     sys_quicksand_reg = Path("/usr/share/fonts/truetype/quicksand/Quicksand-Regular.ttf")
 
-    display_ttf = _pick_font(fonts_dir / "Fredoka-Bold.ttf", sys_quicksand_bold)
-    body_ttf = _pick_font(fonts_dir / "Nunito-Bold.ttf", sys_quicksand_reg, sys_quicksand_bold)
+    display_semi = _pick_font(fonts_dir / "Fredoka-SemiBold.ttf", fonts_dir / "Fredoka-Bold.ttf", sys_quicksand_bold)
+    display_bold = _pick_font(fonts_dir / "Fredoka-Bold.ttf", fonts_dir / "Fredoka-SemiBold.ttf", sys_quicksand_bold)
+    body_semi = _pick_font(fonts_dir / "Nunito-SemiBold.ttf", fonts_dir / "Nunito-Bold.ttf", sys_quicksand_reg, sys_quicksand_bold)
+    body_bold = _pick_font(fonts_dir / "Nunito-Bold.ttf", fonts_dir / "Nunito-ExtraBold.ttf", sys_quicksand_bold)
+    body_heavy = _pick_font(fonts_dir / "Nunito-ExtraBold.ttf", fonts_dir / "Nunito-Bold.ttf", sys_quicksand_bold)
+    mono_semi = _pick_font(fonts_dir / "JetBrainsMono-SemiBold.ttf", fonts_dir / "JetBrainsMono-Bold.ttf", body_semi)
+    mono_bold = _pick_font(fonts_dir / "JetBrainsMono-Bold.ttf", fonts_dir / "JetBrainsMono-SemiBold.ttf", body_bold)
 
     display_name = "Roboto"
     body_name = "Roboto"
-    if display_ttf:
+    body_heavy_name = "Roboto"
+    mono_name = "Roboto"
+
+    if display_semi:
         try:
-            LabelBase.register(name="StoryDisplay", fn_regular=display_ttf, fn_bold=display_ttf)
+            LabelBase.register(name="StoryDisplay", fn_regular=display_semi, fn_bold=display_bold or display_semi)
             display_name = "StoryDisplay"
         except Exception:
             pass
-    if body_ttf:
+    if body_semi:
         try:
-            LabelBase.register(name="StoryBody", fn_regular=body_ttf, fn_bold=body_ttf)
+            LabelBase.register(name="StoryBody", fn_regular=body_semi, fn_bold=body_bold or body_semi)
             body_name = "StoryBody"
         except Exception:
             pass
-    return display_name, body_name
+    if body_heavy:
+        try:
+            LabelBase.register(name="StoryBodyHeavy", fn_regular=body_heavy, fn_bold=body_heavy)
+            body_heavy_name = "StoryBodyHeavy"
+        except Exception:
+            body_heavy_name = body_name
+    else:
+        body_heavy_name = body_name
+    if mono_semi:
+        try:
+            LabelBase.register(name="StoryMono", fn_regular=mono_semi, fn_bold=mono_bold or mono_semi)
+            mono_name = "StoryMono"
+        except Exception:
+            mono_name = body_name
+    else:
+        mono_name = body_name
+
+    return display_name, body_name, body_heavy_name, mono_name
 
 
-FONT_DISPLAY, FONT_BODY = _register_fonts()
+FONT_DISPLAY, FONT_BODY, FONT_BODY_HEAVY, FONT_MONO = _register_fonts()
 
 
 def fmt_clock(seconds: float) -> str:
@@ -368,7 +400,7 @@ class VectorIcon(Widget):
                 RoundedRectangle(pos=(cx - bh * 0.5, cy - bw * 0.5), size=(bh, bw), radius=[bh * 0.45])
             elif k == "power":
                 r = s * 0.34
-                lw = max(dp(2.0), s * 0.11)
+                lw = max(dp(1.5), s * 0.08)
                 Line(circle=(cx, cy, r, 38, 322), width=lw, cap="round")
                 Line(points=[cx, cy + r * 0.12, cx, cy + r * 1.05], width=lw, cap="round")
 
@@ -547,6 +579,179 @@ class RoundedButton(ButtonBehavior, BoxLayout):
         self._border_line.rounded_rectangle = (self.x, self.y + offset_y, self.width, self.height, dp(self._radius_dp))
 
 
+class HoldPowerButton(Widget):
+    """Subtle red power button requiring a continuous 3-second hold to trigger shutdown."""
+
+    HOLD_SECONDS = 3.0
+
+    def __init__(self, on_trigger: Callable[[], None], **kwargs) -> None:
+        kwargs.setdefault("size_hint", (None, None))
+        kwargs.setdefault("size", (dp(48), dp(48)))
+        super().__init__(**kwargs)
+        self.on_trigger = on_trigger
+        self._holding = False
+        self._hold_elapsed = 0.0
+        self._progress = 0.0
+        self._hold_ev = None
+        self._hint_ev = None
+        self._triggered = False
+
+        with self.canvas.before:
+            self._bg_color = Color(239 / 255, 68 / 255, 68 / 255, 0.13)
+            self._bg_rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(15)])
+            self._border_color = Color(248 / 255, 113 / 255, 113 / 255, 0.40)
+            self._border_line = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(15)), width=1.1)
+
+        self.icon_widget = VectorIcon(
+            kind="power",
+            color=(248 / 255, 113 / 255, 113 / 255, 1.0),
+            icon_size_dp=20,
+        )
+        self.add_widget(self.icon_widget)
+
+        with self.canvas.after:
+            self._ring_track_color = Color(248 / 255, 113 / 255, 113 / 255, 0.0)
+            self._ring_track = Line(circle=(self.center_x, self.center_y, dp(18)), width=dp(2.2))
+            self._ring_fill_color = Color(239 / 255, 68 / 255, 68 / 255, 0.0)
+            self._ring_fill = Line(circle=(self.center_x, self.center_y, dp(18), 0, 0), width=dp(2.5), cap="round")
+
+        self.hint_lbl = Label(
+            text="",
+            font_name=FONT_BODY,
+            font_size="11sp",
+            bold=True,
+            color=(252 / 255, 165 / 255, 165 / 255, 1.0),
+            halign="center",
+            valign="middle",
+            size_hint=(None, None),
+            size=(dp(116), dp(24)),
+            opacity=0.0,
+        )
+        with self.hint_lbl.canvas.before:
+            Color(30 / 255, 36 / 255, 66 / 255, 0.96)
+            self._hint_bg = RoundedRectangle(pos=self.hint_lbl.pos, size=self.hint_lbl.size, radius=[dp(8)])
+            Color(239 / 255, 68 / 255, 68 / 255, 0.45)
+            self._hint_bd = Line(
+                rounded_rectangle=(self.hint_lbl.x, self.hint_lbl.y, self.hint_lbl.width, self.hint_lbl.height, dp(8)),
+                width=1.0,
+            )
+        self.hint_lbl.bind(pos=self._sync_hint_bg, size=self._sync_hint_bg)
+        self.add_widget(self.hint_lbl)
+
+        self.bind(pos=self._redraw, size=self._redraw)
+        self._redraw()
+
+    def _sync_hint_bg(self, inst, _val) -> None:
+        inst.text_size = inst.size
+        self._hint_bg.pos = inst.pos
+        self._hint_bg.size = inst.size
+        self._hint_bd.rounded_rectangle = (inst.x, inst.y, inst.width, inst.height, dp(8))
+
+    def _redraw(self, *_args) -> None:
+        self._bg_rect.pos = self.pos
+        self._bg_rect.size = self.size
+        self._border_line.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(15))
+        icon_s = dp(20)
+        self.icon_widget.pos = (self.center_x - icon_s / 2.0, self.center_y - icon_s / 2.0)
+
+        ring_r = min(self.width, self.height) * 0.40
+        self._ring_track.circle = (self.center_x, self.center_y, ring_r)
+        if self._holding and self._progress > 0:
+            self._ring_track_color.a = 0.24
+            self._ring_fill_color.a = 0.98
+            self._ring_fill.circle = (self.center_x, self.center_y, ring_r, 0, max(1.0, 360.0 * self._progress))
+            self._bg_color.a = 0.18 + 0.16 * self._progress
+            self._border_color.a = 0.85
+            self.icon_widget.set_kind("power", color=(252 / 255, 165 / 255, 165 / 255, 1.0))
+        else:
+            self._ring_track_color.a = 0.0
+            self._ring_fill_color.a = 0.0
+            self._bg_color.a = 0.13
+            self._border_color.a = 0.40
+            self.icon_widget.set_kind("power", color=(248 / 255, 113 / 255, 113 / 255, 1.0))
+
+        self.hint_lbl.pos = (self.right - self.hint_lbl.width, self.y - self.hint_lbl.height - dp(6))
+
+    def _clear_hint(self, *_args) -> None:
+        if self._hint_ev is not None:
+            self._hint_ev.cancel()
+            self._hint_ev = None
+        if not self._holding:
+            self.hint_lbl.opacity = 0.0
+
+    def _show_tap_hint(self) -> None:
+        self._clear_hint()
+        self.hint_lbl.text = "Hold 3s to turn off"
+        self.hint_lbl.opacity = 1.0
+        self._hint_ev = Clock.schedule_once(self._clear_hint, 1.6)
+
+    def _stop_hold(self, show_hint: bool = False) -> None:
+        was_holding = self._holding
+        if self._hold_ev is not None:
+            self._hold_ev.cancel()
+            self._hold_ev = None
+        self._holding = False
+        self._hold_elapsed = 0.0
+        self._progress = 0.0
+        self._redraw()
+        if show_hint and was_holding and not self._triggered:
+            self._show_tap_hint()
+        elif not self._hint_ev:
+            self.hint_lbl.opacity = 0.0
+
+    def _tick_hold(self, dt: float) -> None:
+        if not self._holding or self.disabled:
+            return
+        self._hold_elapsed += dt
+        self._progress = min(1.0, self._hold_elapsed / self.HOLD_SECONDS)
+        remaining = max(1, int((self.HOLD_SECONDS - self._hold_elapsed) + 0.999))
+        self.hint_lbl.text = f"Hold {remaining}s..."
+        self.hint_lbl.opacity = 1.0
+        self._redraw()
+        if self._progress >= 1.0:
+            self._triggered = True
+            self._stop_hold(show_hint=False)
+            self.hint_lbl.opacity = 0.0
+            self.on_trigger()
+
+    def _collide_with_slop(self, x: float, y: float, slop_dp: float = 14) -> bool:
+        slop = dp(slop_dp)
+        return (
+            (self.x - slop) <= x <= (self.right + slop)
+            and (self.y - slop) <= y <= (self.top + slop)
+        )
+
+    def on_touch_down(self, touch) -> bool:
+        if self.disabled or not self.collide_point(touch.x, touch.y):
+            return super().on_touch_down(touch)
+        self._clear_hint()
+        self._triggered = False
+        self._holding = True
+        self._hold_elapsed = 0.0
+        self._progress = 0.0
+        touch.grab(self)
+        self.hint_lbl.text = "Hold 3s..."
+        self.hint_lbl.opacity = 1.0
+        self._redraw()
+        self._hold_ev = Clock.schedule_interval(self._tick_hold, 1.0 / 30.0)
+        return True
+
+    def on_touch_move(self, touch) -> bool:
+        if touch.grab_current is self:
+            if not self._collide_with_slop(touch.x, touch.y):
+                touch.ungrab(self)
+                self._stop_hold(show_hint=False)
+            return True
+        return super().on_touch_move(touch)
+
+    def on_touch_up(self, touch) -> bool:
+        if touch.grab_current is self:
+            touch.ungrab(self)
+            self._stop_hold(show_hint=not self._triggered)
+            return True
+        return super().on_touch_up(touch)
+
+
 class CollectionTile(ButtonBehavior, BoxLayout):
     def __init__(
         self,
@@ -583,7 +788,7 @@ class CollectionTile(ButtonBehavior, BoxLayout):
             text=collection.title,
             font_name=FONT_DISPLAY,
             color=THEME["text"],
-            font_size="14.5sp",
+            font_size="15sp",
             bold=True,
             halign="left",
             valign="top",
@@ -601,7 +806,8 @@ class CollectionTile(ButtonBehavior, BoxLayout):
             text="",
             font_name=FONT_BODY,
             color=THEME["muted"],
-            font_size="11sp",
+            font_size="11.5sp",
+            bold=True,
             halign="left",
             valign="middle",
         )
@@ -708,14 +914,14 @@ class ShelfScreen(Screen):
         kicker_row = BoxLayout(orientation="horizontal", spacing=dp(6), size_hint_y=None, height=dp(16))
         self.header_wave = SoundWaveBars(bar_color=THEME["gold"])
         self.header_wave.opacity = 0
-        self.resume_kicker = Label(text="Continue Listening", font_name=FONT_BODY, color=THEME["gold"], font_size="12sp", bold=True, halign="left")
+        self.resume_kicker = Label(text="Continue Listening", font_name=FONT_BODY_HEAVY, color=THEME["gold"], font_size="12sp", bold=True, halign="left")
         self.resume_kicker.bind(size=lambda inst, val: setattr(inst, "text_size", val))
         kicker_row.add_widget(self.header_wave)
         kicker_row.add_widget(self.resume_kicker)
 
-        self.resume_title = Label(text="", font_name=FONT_DISPLAY, color=THEME["text"], font_size="18sp", bold=True, halign="left", shorten=True, size_hint_y=None, height=dp(24))
+        self.resume_title = Label(text="", font_name=FONT_DISPLAY, color=THEME["text"], font_size="18.5sp", bold=True, halign="left", shorten=True, size_hint_y=None, height=dp(24))
         self.resume_title.bind(size=lambda inst, val: setattr(inst, "text_size", val))
-        self.resume_sub = Label(text="", font_name=FONT_BODY, color=THEME["muted"], font_size="12sp", halign="left", size_hint_y=None, height=dp(16))
+        self.resume_sub = Label(text="", font_name=FONT_MONO, color=THEME["muted"], font_size="11.5sp", bold=False, halign="left", size_hint_y=None, height=dp(16))
         self.resume_sub.bind(size=lambda inst, val: setattr(inst, "text_size", val))
 
         self.header_bar = Widget(size_hint_y=None, height=dp(6))
@@ -750,20 +956,11 @@ class ShelfScreen(Screen):
         self.resume_btn.bind(on_release=lambda *_a: self._toggle_resume_action())
         self.header_card.add_widget(self.resume_btn)
 
-        self.power_btn = RoundedButton(
-            icon="power",
-            icon_size_dp=22,
-            icon_color=THEME["muted"],
-            bg_color=THEME["surface_alt"],
-            text_color=THEME["muted"],
-            border_color=THEME["border"],
-            lip_color=THEME["lip"],
-            radius_dp=16,
-            size_hint=(None, None),
-            size=(dp(50), dp(60)),
+        self.power_btn = HoldPowerButton(
+            on_trigger=self.app_ref.trigger_poweroff,
+            size=(dp(48), dp(48)),
             pos_hint={"center_y": 0.5},
         )
-        self.power_btn.bind(on_release=lambda *_a: self.app_ref.confirm_poweroff())
         self.header_card.add_widget(self.power_btn)
 
         self.header_wrap.add_widget(self.header_card)
@@ -983,9 +1180,9 @@ class NowPlayingScreen(Screen):
         header.add_widget(self.back_btn)
 
         title_box = BoxLayout(orientation="vertical")
-        self.col_title_lbl = Label(text="", font_name=FONT_DISPLAY, color=THEME["text"], font_size="17sp", bold=True, halign="center", shorten=True)
+        self.col_title_lbl = Label(text="", font_name=FONT_DISPLAY, color=THEME["text"], font_size="17.5sp", bold=True, halign="center", shorten=True)
         self.col_title_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
-        self.chapter_counter_lbl = Label(text="", font_name=FONT_BODY, color=THEME["muted"], font_size="12sp", halign="center")
+        self.chapter_counter_lbl = Label(text="", font_name=FONT_MONO, color=THEME["muted"], font_size="11.5sp", bold=False, halign="center")
         self.chapter_counter_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
         title_box.add_widget(self.col_title_lbl)
         title_box.add_widget(self.chapter_counter_lbl)
@@ -1035,9 +1232,9 @@ class NowPlayingScreen(Screen):
         self.controls_col.add_widget(Widget(size_hint_y=0.15))
 
         # Track Info
-        self.track_title_lbl = Label(text="", font_name=FONT_DISPLAY, color=THEME["text"], font_size="20sp", bold=True, halign="center", shorten=True, size_hint_y=None, height=dp(30))
+        self.track_title_lbl = Label(text="", font_name=FONT_DISPLAY, color=THEME["text"], font_size="21sp", bold=True, halign="center", shorten=True, size_hint_y=None, height=dp(30))
         self.track_title_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
-        self.author_lbl = Label(text="", font_name=FONT_BODY, color=THEME["muted"], font_size="13sp", halign="center", size_hint_y=None, height=dp(20))
+        self.author_lbl = Label(text="", font_name=FONT_BODY, color=THEME["muted"], font_size="13.5sp", bold=True, halign="center", size_hint_y=None, height=dp(20))
         self.author_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
         self.controls_col.add_widget(self.track_title_lbl)
         self.controls_col.add_widget(self.author_lbl)
@@ -1052,9 +1249,9 @@ class NowPlayingScreen(Screen):
         scrub_box.add_widget(self.scrub_slider)
 
         time_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(18))
-        self.elapsed_lbl = Label(text="0:00", font_name=FONT_BODY, color=THEME["muted"], font_size="12sp", halign="left")
+        self.elapsed_lbl = Label(text="0:00", font_name=FONT_MONO, color=THEME["muted"], font_size="12sp", bold=True, halign="left")
         self.elapsed_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
-        self.remain_lbl = Label(text="-0:00", font_name=FONT_BODY, color=THEME["muted"], font_size="12sp", halign="right")
+        self.remain_lbl = Label(text="-0:00", font_name=FONT_MONO, color=THEME["muted"], font_size="12sp", bold=True, halign="right")
         self.remain_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
         time_row.add_widget(self.elapsed_lbl)
         time_row.add_widget(self.remain_lbl)
@@ -1147,13 +1344,13 @@ class NowPlayingScreen(Screen):
         vol_info = BoxLayout(orientation="horizontal", spacing=dp(6), size_hint_y=None, height=dp(24))
         self.vol_mute_btn = ButtonBehaviorBox(orientation="horizontal", spacing=dp(6), size_hint_x=1)
         self.vol_icon = VectorIcon(kind="volume", color=(45 / 255, 212 / 255, 191 / 255, 1), icon_size_dp=20, pos_hint={"center_y": 0.5})
-        self.vol_cap_lbl = Label(text="Safe cap: 100%", font_name=FONT_BODY, color=THEME["muted"], font_size="12sp", halign="left", valign="middle")
+        self.vol_cap_lbl = Label(text="Safe cap: 100%", font_name=FONT_BODY, color=THEME["muted"], font_size="12sp", bold=True, halign="left", valign="middle")
         self.vol_cap_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
         self.vol_mute_btn.add_widget(self.vol_icon)
         self.vol_mute_btn.add_widget(self.vol_cap_lbl)
         self.vol_mute_btn.bind(on_release=lambda *_a: self._toggle_mute())
 
-        self.vol_val_lbl = Label(text="100%", font_name=FONT_DISPLAY, color=THEME["text"], font_size="16sp", bold=True, halign="right", valign="middle", size_hint_x=None, width=dp(52))
+        self.vol_val_lbl = Label(text="100%", font_name=FONT_MONO, color=THEME["text"], font_size="15.5sp", bold=True, halign="right", valign="middle", size_hint_x=None, width=dp(54))
         self.vol_val_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
         vol_info.add_widget(self.vol_mute_btn)
         vol_info.add_widget(self.vol_val_lbl)
@@ -1436,7 +1633,6 @@ class StoryBoxApp(App):
         self.shelf_screen: Optional[ShelfScreen] = None
         self.player_screen: Optional[NowPlayingScreen] = None
         self._powering_off = False
-        self._power_modal: Optional[ModalView] = None
 
     def build(self):
         self.title = "StoryBox"
@@ -1454,73 +1650,6 @@ class StoryBoxApp(App):
                 Clock.schedule_once(lambda _dt: self._on_ui_ready(), 0.02)
         return self.sm
 
-    def confirm_poweroff(self) -> None:
-        if self._powering_off or self._power_modal is not None:
-            return
-        modal = ModalView(size_hint=(0.72, None), height=dp(216), background_color=(0, 0, 0, 0.78))
-        self._power_modal = modal
-
-        box = BoxLayout(orientation="vertical", padding=dp(18), spacing=dp(12))
-        with box.canvas.before:
-            Color(*THEME["surface"])
-            box._bg = RoundedRectangle(pos=box.pos, size=box.size, radius=[dp(22)])
-            Color(*THEME["border"])
-            box._bd = Line(rounded_rectangle=(box.x, box.y, box.width, box.height, dp(22)), width=1.4)
-        box.bind(
-            pos=lambda i, v: (setattr(box._bg, "pos", v), setattr(box._bd, "rounded_rectangle", (i.x, i.y, i.width, i.height, dp(22)))),
-            size=lambda i, v: (setattr(box._bg, "size", v), setattr(box._bd, "rounded_rectangle", (i.x, i.y, i.width, i.height, dp(22)))),
-        )
-
-        title = Label(
-            text="Turn off StoryBox?",
-            font_name=FONT_DISPLAY,
-            color=THEME["text"],
-            font_size="20sp",
-            bold=True,
-            halign="center",
-            size_hint_y=None,
-            height=dp(30),
-        )
-        title.bind(size=lambda i, v: setattr(i, "text_size", v))
-
-        sub = Label(
-            text="Wait until the green light stops blinking before unplugging.",
-            font_name=FONT_BODY,
-            color=THEME["muted"],
-            font_size="13sp",
-            halign="center",
-        )
-        sub.bind(size=lambda i, v: setattr(i, "text_size", v))
-
-        btn_row = BoxLayout(orientation="horizontal", spacing=dp(12), size_hint_y=None, height=dp(54))
-        cancel_btn = RoundedButton(
-            text="Cancel",
-            bg_color=THEME["surface_alt"],
-            text_color=THEME["text"],
-            border_color=THEME["border"],
-            lip_color=THEME["lip"],
-            radius_dp=16,
-        )
-        confirm_btn = RoundedButton(
-            text="Turn Off",
-            bg_color=(217 / 255, 72 / 255, 84 / 255, 1),
-            text_color=(1, 1, 1, 1),
-            border_color=None,
-            lip_color=(158 / 255, 36 / 255, 48 / 255, 1),
-            radius_dp=16,
-        )
-        cancel_btn.bind(on_release=lambda *_a: modal.dismiss())
-        confirm_btn.bind(on_release=lambda *_a: (modal.dismiss(), self.trigger_poweroff()))
-        modal.bind(on_dismiss=lambda *_a: setattr(self, "_power_modal", None))
-
-        btn_row.add_widget(cancel_btn)
-        btn_row.add_widget(confirm_btn)
-        box.add_widget(title)
-        box.add_widget(sub)
-        box.add_widget(btn_row)
-        modal.add_widget(box)
-        modal.open()
-
     def trigger_poweroff(self) -> None:
         Clock.schedule_once(lambda _dt: self._execute_poweroff(), 0)
 
@@ -1528,8 +1657,6 @@ class StoryBoxApp(App):
         if self._powering_off:
             return
         self._powering_off = True
-        if self._power_modal is not None:
-            self._power_modal.dismiss()
 
         notice = ModalView(size_hint=(0.72, None), height=dp(160), auto_dismiss=False, background_color=(0, 0, 0, 0.86))
         box = BoxLayout(orientation="vertical", padding=dp(18), spacing=dp(8))

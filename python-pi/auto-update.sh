@@ -123,6 +123,7 @@ if echo "$CHANGED_FILES" | grep -q '^python-pi/requirements\.txt$'; then
 fi
 
 if [ -x "$VENV_DIR/bin/python" ]; then
+  run_as_user env PYTHONPATH="$APP_DIR" "$VENV_DIR/bin/python" -m storybox.ui.fetch_fonts || true
   if echo "$CHANGED_FILES" | grep -q 'make_splash\.py$'; then
     run_as_user env PYTHONPATH="$APP_DIR" "$VENV_DIR/bin/python" -m storybox.ui.make_splash || true
   fi

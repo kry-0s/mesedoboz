@@ -27,8 +27,6 @@ sudo apt-get install -y \
 FONT_DIR="$APP_DIR/storybox/ui/fonts"
 SPLASH_PNG="$APP_DIR/storybox/ui/splash.png"
 mkdir -p "$MEDIA_DIR" "$DATA_DIR" "$FONT_DIR"
-curl -fsSL -o "$FONT_DIR/Fredoka-Bold.ttf" "https://github.com/google/fonts/raw/main/ofl/fredoka/Fredoka%5Bwdth%2Cwght%5D.ttf" || true
-curl -fsSL -o "$FONT_DIR/Nunito-Bold.ttf" "https://github.com/google/fonts/raw/main/ofl/nunito/Nunito%5Bwght%5D.ttf" || true
 
 python3 -m venv --system-site-packages "$VENV_DIR"
 "$VENV_DIR/bin/pip" install --upgrade pip
@@ -39,6 +37,9 @@ python3 -m venv --system-site-packages "$VENV_DIR"
   "jinja2>=3.1.4" \
   "mutagen>=1.47.0" \
   "python-mpv>=1.0.7"
+
+# Download true static TTF font weights (SDL2_ttf renders variable fonts as 400 Regular)
+"$VENV_DIR/bin/python" -m storybox.ui.fetch_fonts || true
 
 # Pre-generate framebuffer boot splash and precompile .pyc bytecode for faster startup
 "$VENV_DIR/bin/python" -m storybox.ui.make_splash

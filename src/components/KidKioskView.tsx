@@ -4,6 +4,7 @@ import { usePlayer } from '../context/PlayerContext.tsx';
 import type { Collection } from '../types.ts';
 import { formatClock, formatDurationSummary } from '../utils/format.ts';
 import { CoverArt } from './CoverArt.tsx';
+import { HoldPowerButton } from './HoldPowerButton.tsx';
 import { NowPlayingView } from './NowPlayingView.tsx';
 import { ParentConnectModal } from './ParentConnectModal.tsx';
 
@@ -62,7 +63,6 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
 
   const [inNowPlaying, setInNowPlaying] = useState(false);
   const [showParentModal, setShowParentModal] = useState(false);
-  const [showPowerModal, setShowPowerModal] = useState(false);
   const [poweringOff, setPoweringOff] = useState(false);
   const [poweredOff, setPoweredOff] = useState(false);
 
@@ -115,7 +115,6 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
   const handlePowerOff = async () => {
     if (poweringOff) return;
     setPoweringOff(true);
-    setShowPowerModal(false);
     if (isPlaying) {
       togglePlay();
     }
@@ -272,15 +271,7 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={() => setShowPowerModal(true)}
-                aria-label="Turn off StoryBox"
-                title="Turn off StoryBox"
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-2 border-[#EAD8C0] bg-[#FAF4EA] text-[#646982] shadow-[0_4px_0_#DFCBB0] transition-all hover:text-[#BE123C] active:translate-y-[2px] active:shadow-[0_2px_0_#DFCBB0] sm:h-14 sm:w-14 dark:border-[#343E6E] dark:bg-[#273058] dark:text-[#B4BEE0] dark:shadow-[0_4px_0_#0A0D1C] dark:hover:text-[#FDA4AF]"
-              >
-                <Power className="h-5 w-5 sm:h-6 sm:w-6" />
-              </button>
+              <HoldPowerButton onTrigger={() => void handlePowerOff()} disabled={poweringOff} />
             </div>
           </div>
         </header>
@@ -328,14 +319,7 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
                   >
                     Connect Parent Portal
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowPowerModal(true)}
-                    aria-label="Turn off StoryBox"
-                    className="inline-flex h-13 w-13 items-center justify-center rounded-2xl border-2 border-[#EAD8C0] bg-[#FAF4EA] text-[#646982] shadow-[0_4px_0_#DFCBB0] dark:border-[#343E6E] dark:bg-[#273058] dark:text-[#B4BEE0] dark:shadow-[0_4px_0_#0A0D1C]"
-                  >
-                    <Power className="h-5 w-5" />
-                  </button>
+                  <HoldPowerButton onTrigger={() => void handlePowerOff()} disabled={poweringOff} />
                 </div>
               </div>
             ) : (
@@ -412,44 +396,6 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
         onClose={() => setShowParentModal(false)}
         onOpenParentPortal={onNavigateParent}
       />
-
-      {showPowerModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="poweroff-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-        >
-          <div className="w-full max-w-sm rounded-[26px] border-2 border-[#EAD8C0] bg-[#FFFFFF] p-6 text-center shadow-[0_8px_0_#DFCBB0] dark:border-[#343E6E] dark:bg-[#1E2442] dark:shadow-[0_8px_0_#0A0D1C]">
-            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-500 dark:text-rose-400">
-              <Power className="h-7 w-7" />
-            </div>
-            <h2 id="poweroff-title" className="font-display text-xl font-bold">
-              Turn off StoryBox?
-            </h2>
-            <p className="mt-1.5 text-sm text-[#646982] dark:text-[#B4BEE0]">
-              Wait until the green light stops blinking before unplugging.
-            </p>
-            <div className="mt-5 grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setShowPowerModal(false)}
-                className="font-display h-13 rounded-2xl border-2 border-[#EAD8C0] bg-[#FAF4EA] text-base font-bold text-[#1F2238] shadow-[0_4px_0_#DFCBB0] active:translate-y-[2px] dark:border-[#343E6E] dark:bg-[#273058] dark:text-[#FFFDF7] dark:shadow-[0_4px_0_#0A0D1C]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={poweringOff}
-                onClick={() => void handlePowerOff()}
-                className="font-display h-13 rounded-2xl bg-[#D94854] text-base font-bold text-white shadow-[0_4px_0_#9E2430] active:translate-y-[2px]"
-              >
-                {poweringOff ? 'Stopping...' : 'Turn Off'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {poweredOff && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090B17]/95 p-6 text-center text-[#FFFDF7]">

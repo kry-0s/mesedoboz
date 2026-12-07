@@ -61,3 +61,21 @@ export interface LibraryPayload {
   lanUrls: string[];
   mediaDir: string;
 }
+
+export interface WifiStatus {
+  available: boolean;
+  connected: boolean;
+  ssid: string | null;
+  ip: string | null;
+  hostname: string;
+  signal: number;
+  parentUrl: string;
+}
+
+export interface WifiNetwork {
+  ssid: string;
+  signal: number;
+  security: string;
+  inUse: boolean;
+  saved: boolean;
+}

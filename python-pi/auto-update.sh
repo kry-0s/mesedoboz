@@ -57,6 +57,28 @@ EOF
     visudo -cf /etc/sudoers.d/storybox-power >/dev/null || rm -f /etc/sudoers.d/storybox-power
   fi
 
+  if [ ! -f /etc/polkit-1/rules.d/49-storybox-nm.rules ]; then
+    usermod -aG netdev "$APP_USER" 2>/dev/null || true
+    mkdir -p /etc/polkit-1/rules.d
+    cat >/etc/polkit-1/rules.d/49-storybox-nm.rules <<EOF
+polkit.addRule(function(action, subject) {
+  if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0 &&
+      (subject.user === "$APP_USER" || subject.isInGroup("netdev"))) {
+    return polkit.Result.YES;
+  }
+});
+EOF
+  fi
+
+  if [ ! -f /etc/sudoers.d/storybox-wifi ]; then
+    cat >/etc/sudoers.d/storybox-wifi <<EOF
+Defaults:$APP_USER !requiretty
+$APP_USER ALL=(root) NOPASSWD: /usr/bin/nmcli, /bin/nmcli
+EOF
+    chmod 0440 /etc/sudoers.d/storybox-wifi
+    visudo -cf /etc/sudoers.d/storybox-wifi >/dev/null || rm -f /etc/sudoers.d/storybox-wifi
+  fi
+
   KIOSK_UNIT="/etc/systemd/system/storybox-kiosk.service"
   UPDATER_UNIT="/etc/systemd/system/storybox-updater.service"
   SYSTEMD_CHANGED=0

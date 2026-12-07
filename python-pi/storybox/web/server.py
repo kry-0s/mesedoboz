@@ -14,6 +14,7 @@ from ..audio import AudioEngine
 from ..config import COVERS_DIR, MEDIA_DIR
 from ..db import StoryBoxDB
 from ..library import LibraryManager, safe_resolve_under, sanitize_slug
+from ..wifi import connect_wifi as pi_connect_wifi, get_wifi_status as pi_get_wifi_status, scan_wifi_networks as pi_scan_wifi
 from ..wm8960 import Wm8960Controller
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -39,6 +40,11 @@ class UploadCompletePayload(BaseModel):
     author: str = ""
     kind: str = "audiobook"
     cover_path: Optional[str] = None
+
+
+class WifiConnectPayload(BaseModel):
+    ssid: str
+    password: str = ""
 
 
 def _safe_filename(name: str, fallback: str = "track.mp3") -> str:
@@ -287,6 +293,29 @@ def create_web_app(
         return {
             "ok": True,
             "message": "StoryBox is turning off. Wait until the green light stops blinking before unplugging.",
+        }
+
+    @app.get("/api/wifi/status")
+    async def wifi_status():
+        st = await asyncio.to_thread(pi_get_wifi_status)
+        return st.to_dict()
+
+    @app.post("/api/wifi/scan")
+    async def wifi_scan():
+        avail, networks, err = await asyncio.to_thread(pi_scan_wifi, True)
+        return {
+            "available": avail,
+            "networks": [n.to_dict() for n in networks],
+            "error": err,
+        }
+
+    @app.post("/api/wifi/connect")
+    async def wifi_connect(payload: WifiConnectPayload):
+        ok, msg, st = await asyncio.to_thread(pi_connect_wifi, payload.ssid, payload.password)
+        return {
+            "ok": ok,
+            "message": msg,
+            "status": st.to_dict(),
         }
 
     return app

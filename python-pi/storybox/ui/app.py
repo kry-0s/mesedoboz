@@ -38,6 +38,8 @@ from kivy.uix.widget import Widget
 
 from ..config import THEME, TILE_THEMES
 from ..db import StoryBoxDB
+from ..wifi import WifiStatus, get_wifi_status
+from .wifi_modal import WifiModal
 
 if TYPE_CHECKING:
     from ..audio import AudioEngine
@@ -403,6 +405,19 @@ class VectorIcon(Widget):
                 lw = max(dp(1.5), s * 0.08)
                 Line(circle=(cx, cy, r, 38, 322), width=lw, cap="round")
                 Line(points=[cx, cy + r * 0.12, cx, cy + r * 1.05], width=lw, cap="round")
+            elif k in ("wifi", "wifi_off"):
+                dot_r = max(dp(1.8), s * 0.085)
+                base_y = cy - s * 0.24
+                Ellipse(pos=(cx - dot_r, base_y - dot_r), size=(dot_r * 2, dot_r * 2))
+                lw = max(dp(1.6), s * 0.082)
+                for frac in (0.24, 0.42, 0.60):
+                    Line(circle=(cx, base_y, s * frac, -44, 44), width=lw, cap="round")
+                if k == "wifi_off":
+                    Line(
+                        points=[cx - s * 0.34, cy - s * 0.28, cx + s * 0.34, cy + s * 0.34],
+                        width=max(dp(1.8), s * 0.092),
+                        cap="round",
+                    )
 
 
 def _ensure_backlight_awake() -> None:
@@ -752,6 +767,58 @@ class HoldPowerButton(Widget):
         return super().on_touch_up(touch)
 
 
+class WifiStatusButton(ButtonBehavior, Widget):
+    """Subtle top-left Wi-Fi indicator button that opens the Wi-Fi selector modal."""
+
+    def __init__(self, on_tap: Callable[[], None], **kwargs) -> None:
+        kwargs.setdefault("size_hint", (None, None))
+        kwargs.setdefault("size", (dp(48), dp(48)))
+        super().__init__(**kwargs)
+        self.on_tap = on_tap
+        self._connected = False
+
+        with self.canvas.before:
+            self._bg_color = Color(245 / 255, 158 / 255, 11 / 255, 0.16)
+            self._bg_rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(15)])
+            self._border_color = Color(251 / 255, 191 / 255, 36 / 255, 0.50)
+            self._border_line = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(15)), width=1.1)
+
+        self.icon_widget = VectorIcon(
+            kind="wifi_off",
+            color=(251 / 255, 191 / 255, 36 / 255, 1.0),
+            icon_size_dp=20,
+        )
+        self.add_widget(self.icon_widget)
+        self.bind(pos=self._redraw, size=self._redraw, state=self._redraw)
+        self._redraw()
+
+    def set_connected(self, connected: bool) -> None:
+        if self._connected == connected:
+            return
+        self._connected = connected
+        self._redraw()
+
+    def _redraw(self, *_args) -> None:
+        self._bg_rect.pos = self.pos
+        self._bg_rect.size = self.size
+        self._border_line.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(15))
+        icon_s = dp(20)
+        self.icon_widget.pos = (self.center_x - icon_s / 2.0, self.center_y - icon_s / 2.0)
+
+        pressed = self.state == "down"
+        if self._connected:
+            self._bg_color.rgba = (16 / 255, 185 / 255, 129 / 255, 0.24 if pressed else 0.14)
+            self._border_color.rgba = (52 / 255, 211 / 255, 153 / 255, 0.72 if pressed else 0.44)
+            self.icon_widget.set_kind("wifi", color=(52 / 255, 211 / 255, 153 / 255, 1.0))
+        else:
+            self._bg_color.rgba = (245 / 255, 158 / 255, 11 / 255, 0.26 if pressed else 0.16)
+            self._border_color.rgba = (251 / 255, 191 / 255, 36 / 255, 0.78 if pressed else 0.50)
+            self.icon_widget.set_kind("wifi_off", color=(251 / 255, 191 / 255, 36 / 255, 1.0))
+
+    def on_release(self) -> None:
+        self.on_tap()
+
+
 class CollectionTile(ButtonBehavior, BoxLayout):
     def __init__(
         self,
@@ -914,6 +981,13 @@ class ShelfScreen(Screen):
             ),
         )
 
+        self.wifi_btn = WifiStatusButton(
+            on_tap=self.app_ref.open_wifi_modal,
+            size=(dp(48), dp(48)),
+            pos_hint={"center_y": 0.5},
+        )
+        self.header_card.add_widget(self.wifi_btn)
+
         self.header_info_btn = ButtonBehaviorBox(orientation="horizontal", spacing=dp(12))
         self.resume_cover = RoundedImage(radius_dp=14, size_hint=(None, None), size=(dp(64), dp(64)), pos_hint={"center_y": 0.5})
         self.header_info_btn.add_widget(self.resume_cover)
@@ -1027,9 +1101,14 @@ class ShelfScreen(Screen):
         return tile_w, tile_h
 
     def _resume_btn_width(self) -> float:
-        return dp(180) if Window.width > Window.height else dp(116)
+        return dp(168) if Window.width > Window.height else dp(88)
 
     def _update_cols(self) -> None:
+        is_wide = Window.width > Window.height
+        self.header_card.spacing = dp(12) if is_wide else dp(8)
+        icon_btn_size = (dp(48), dp(48)) if is_wide else (dp(44), dp(44))
+        self.wifi_btn.size = icon_btn_size
+        self.power_btn.size = icon_btn_size
         if not self.resume_btn.disabled:
             self.resume_btn.size = (self._resume_btn_width(), dp(60))
         tile_w, tile_h = self._tile_size()
@@ -1650,6 +1729,9 @@ class StoryBoxApp(App):
         self.shelf_screen: Optional[ShelfScreen] = None
         self.player_screen: Optional[NowPlayingScreen] = None
         self._powering_off = False
+        self._wifi_status: Optional[WifiStatus] = None
+        self._wifi_poll_lock = False
+        self._wifi_modal: Optional[WifiModal] = None
 
     def build(self):
         self.title = "StoryBox"
@@ -1666,6 +1748,52 @@ class StoryBoxApp(App):
             if self._on_ui_ready:
                 Clock.schedule_once(lambda _dt: self._on_ui_ready(), 0.02)
         return self.sm
+
+    def _apply_wifi_status(self, status: WifiStatus) -> None:
+        self._wifi_status = status
+        if self.shelf_screen is not None:
+            self.shelf_screen.wifi_btn.set_connected(status.connected)
+
+    def poll_wifi_status(self, *_args) -> None:
+        if self._wifi_poll_lock:
+            return
+        self._wifi_poll_lock = True
+
+        def _worker() -> None:
+            try:
+                st = get_wifi_status()
+            except Exception:
+                st = None
+
+            def _apply(_dt: float) -> None:
+                self._wifi_poll_lock = False
+                if st is not None:
+                    self._apply_wifi_status(st)
+
+            Clock.schedule_once(_apply, 0)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def open_wifi_modal(self) -> None:
+        if self._wifi_modal is not None:
+            try:
+                self._wifi_modal.dismiss()
+            except Exception:
+                pass
+            self._wifi_modal = None
+
+        modal = WifiModal(
+            initial_status=self._wifi_status,
+            vector_icon_cls=VectorIcon,
+            rounded_btn_cls=RoundedButton,
+            font_display=FONT_DISPLAY,
+            font_body=FONT_BODY,
+            font_body_heavy=FONT_BODY_HEAVY,
+            font_mono=FONT_MONO,
+            on_status_updated=self._apply_wifi_status,
+        )
+        self._wifi_modal = modal
+        modal.open()
 
     def trigger_poweroff(self) -> None:
         Clock.schedule_once(lambda _dt: self._execute_poweroff(), 0)
@@ -1760,6 +1888,8 @@ class StoryBoxApp(App):
         if self.audio is not None:
             self.audio.set_listener(self.schedule_refresh)
         self.refresh_all()
+        Clock.schedule_once(self.poll_wifi_status, 0.6)
+        Clock.schedule_interval(self.poll_wifi_status, 8.0)
 
     def finish_boot(self, library: LibraryManager, audio: AudioEngine) -> None:
         def _apply(_dt: float) -> None:

@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Pause, Play, Power } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext.tsx';
-import type { Collection } from '../types.ts';
+import type { Collection, WifiStatus } from '../types.ts';
 import { formatClock, formatDurationSummary } from '../utils/format.ts';
 import { CoverArt } from './CoverArt.tsx';
 import { HoldPowerButton } from './HoldPowerButton.tsx';
 import { NowPlayingView } from './NowPlayingView.tsx';
 import { ParentConnectModal } from './ParentConnectModal.tsx';
+import { WifiModal } from './WifiModal.tsx';
+import { WifiStatusButton } from './WifiStatusButton.tsx';
 
 interface KidKioskViewProps {
   onNavigateParent: () => void;
@@ -63,9 +65,29 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
 
   const [inNowPlaying, setInNowPlaying] = useState(false);
   const [showParentModal, setShowParentModal] = useState(false);
+  const [showWifiModal, setShowWifiModal] = useState(false);
+  const [wifiStatus, setWifiStatus] = useState<WifiStatus | null>(null);
   const [poweringOff, setPoweringOff] = useState(false);
   const [poweredOff, setPoweredOff] = useState(false);
   const shelfRef = useRef<HTMLElement | null>(null);
+
+  const pollWifiStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/wifi/status');
+      if (res.ok) {
+        const data = (await res.json()) as WifiStatus;
+        setWifiStatus(data);
+      }
+    } catch {
+      // ignore transient offline fetch errors
+    }
+  }, []);
+
+  useEffect(() => {
+    void pollWifiStatus();
+    const timer = window.setInterval(() => void pollWifiStatus(), 10000);
+    return () => window.clearInterval(timer);
+  }, [pollWifiStatus]);
 
   useEffect(() => {
     const el = shelfRef.current;
@@ -216,10 +238,16 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
       </div>
 
       {/* Sticky Storybook Deck Header */}
-      {fallbackCandidate && (
+      {fallbackCandidate ? (
         <header className="sticky top-0 z-30 bg-[#FFF8EE]/90 px-4 pb-2.5 pt-3 backdrop-blur-md sm:px-6 dark:bg-[#13172B]/90">
           <div className="mx-auto max-w-6xl">
-            <div className="flex items-center gap-3 rounded-[26px] border-2 border-[#EAD8C0] bg-[#FFFFFF] p-2.5 shadow-[0_6px_0_#DFCBB0] sm:gap-4 dark:border-[#343E6E] dark:bg-[#1E2442] dark:shadow-[0_6px_0_#0A0D1C]">
+            <div className="flex items-center gap-2.5 rounded-[26px] border-2 border-[#EAD8C0] bg-[#FFFFFF] p-2.5 shadow-[0_6px_0_#DFCBB0] sm:gap-3.5 dark:border-[#343E6E] dark:bg-[#1E2442] dark:shadow-[0_6px_0_#0A0D1C]">
+              <WifiStatusButton
+                connected={Boolean(wifiStatus?.connected)}
+                ssid={wifiStatus?.ssid ?? null}
+                onClick={() => setShowWifiModal(true)}
+              />
+
               <button
                 type="button"
                 onClick={() => handleOpenCollection(fallbackCandidate.collection)}
@@ -287,6 +315,17 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
 
               <HoldPowerButton onTrigger={() => void handlePowerOff()} disabled={poweringOff} />
             </div>
+          </div>
+        </header>
+      ) : (
+        <header className="sticky top-0 z-30 px-4 pb-1 pt-3 sm:px-6">
+          <div className="mx-auto flex max-w-6xl items-center justify-between">
+            <WifiStatusButton
+              connected={Boolean(wifiStatus?.connected)}
+              ssid={wifiStatus?.ssid ?? null}
+              onClick={() => setShowWifiModal(true)}
+            />
+            <HoldPowerButton onTrigger={() => void handlePowerOff()} disabled={poweringOff} />
           </div>
         </header>
       )}
@@ -413,6 +452,13 @@ export function KidKioskView({ onNavigateParent }: KidKioskViewProps) {
         open={showParentModal}
         onClose={() => setShowParentModal(false)}
         onOpenParentPortal={onNavigateParent}
+      />
+
+      <WifiModal
+        open={showWifiModal}
+        initialStatus={wifiStatus}
+        onClose={() => setShowWifiModal(false)}
+        onStatusChange={(next) => setWifiStatus(next)}
       />
 
       {poweredOff && (

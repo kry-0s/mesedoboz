@@ -45,8 +45,8 @@ python3 -m venv --system-site-packages "$VENV_DIR"
 "$VENV_DIR/bin/python" -m storybox.ui.make_splash
 "$VENV_DIR/bin/python" -m compileall -q "$APP_DIR/storybox" "$APP_DIR/main.py"
 
-# Grant display (DRM/KMS), touch (/dev/input), audio (WM8960), and tty1 permissions
-sudo usermod -aG video,render,input,audio,tty "$USER_NAME" || true
+# Grant display (DRM/KMS), touch (/dev/input), audio (WM8960), tty1, and Wi-Fi (netdev) permissions
+sudo usermod -aG video,render,input,audio,tty,netdev "$USER_NAME" || true
 
 # Allow StoryBox to dim/sleep the 5" Touch Display 2 backlight without root
 sudo tee /etc/udev/rules.d/99-storybox-backlight.rules >/dev/null <<'EOF'
@@ -62,6 +62,24 @@ $USER_NAME ALL=(root) NOPASSWD: /sbin/poweroff, /usr/sbin/poweroff, /bin/systemc
 EOF
 sudo chmod 0440 /etc/sudoers.d/storybox-power
 sudo visudo -cf /etc/sudoers.d/storybox-power
+
+# Allow StoryBox to scan & switch Wi-Fi networks via NetworkManager (nmcli) from tty1
+sudo mkdir -p /etc/polkit-1/rules.d
+sudo tee /etc/polkit-1/rules.d/49-storybox-nm.rules >/dev/null <<EOF
+polkit.addRule(function(action, subject) {
+  if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0 &&
+      (subject.user === "$USER_NAME" || subject.isInGroup("netdev"))) {
+    return polkit.Result.YES;
+  }
+});
+EOF
+
+sudo tee /etc/sudoers.d/storybox-wifi >/dev/null <<EOF
+Defaults:$USER_NAME !requiretty
+$USER_NAME ALL=(root) NOPASSWD: /usr/bin/nmcli, /bin/nmcli
+EOF
+sudo chmod 0440 /etc/sudoers.d/storybox-wifi
+sudo visudo -cf /etc/sudoers.d/storybox-wifi
 
 # Ensure OS Lite stays in non-desktop target and does not block boot waiting on Wi-Fi
 sudo systemctl set-default graphical.target

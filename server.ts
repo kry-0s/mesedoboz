@@ -24,6 +24,7 @@ import {
   scanLibrary,
   updateSettings,
 } from './server/storage.ts';
+import { connectWifi, getWifiStatus, scanWifiNetworks } from './server/wifi.ts';
 import { wm8960 } from './server/wm8960.ts';
 
 const PORT = Number.parseInt(process.env.PORT || '3000', 10);
@@ -411,6 +412,35 @@ async function startServer() {
       message:
         'StoryBox power-off requested. On the Raspberry Pi, wait until the green light stops blinking before unplugging.',
     });
+  });
+
+  app.get('/api/wifi/status', async (_req, res) => {
+    try {
+      const status = await getWifiStatus();
+      res.json(status);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Wi-Fi status failed' });
+    }
+  });
+
+  app.post('/api/wifi/scan', async (_req, res) => {
+    try {
+      const result = await scanWifiNetworks(true);
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Wi-Fi scan failed' });
+    }
+  });
+
+  app.post('/api/wifi/connect', async (req, res) => {
+    try {
+      const ssid = typeof req.body?.ssid === 'string' ? req.body.ssid : '';
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const result = await connectWifi(ssid, password);
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, message: err instanceof Error ? err.message : 'Wi-Fi connect failed' });
+    }
   });
 
   // Generate SVG QR code for the local Wi-Fi Parent Portal URL

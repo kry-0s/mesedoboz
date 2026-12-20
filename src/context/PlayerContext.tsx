@@ -207,7 +207,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     const handlePause = () => {
       setIsPlaying(false);
-      if (activeCollection && activeTrack && audio.currentTime > 0) {
+      if (!audio.ended && activeCollection && activeTrack && audio.currentTime > 0) {
         void flushBookmark(activeCollection.id, activeTrack.id, activeTrackIndex, audio.currentTime, false);
       }
     };
@@ -246,9 +246,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         pendingSeekRef.current = 0;
         setActiveTrackIndex(nextIndex);
         setCurrentTime(0);
+        setDuration(nextTrackItem.durationSec);
+        setAudioError(null);
+        setIsBuffering(true);
         audio.src = nextTrackItem.streamUrl;
         void flushBookmark(activeCollection.id, nextTrackItem.id, nextIndex, 0, false);
-        void audio.play().catch(() => setIsPlaying(false));
+        void audio.play().catch(() => {
+          setIsBuffering(false);
+          setIsPlaying(false);
+        });
       } else {
         setIsPlaying(false);
         void flushBookmark(activeCollection.id, activeTrack.id, activeTrackIndex, 0, true);

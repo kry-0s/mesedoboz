@@ -82,8 +82,9 @@ EOF
   KIOSK_UNIT="/etc/systemd/system/storybox-kiosk.service"
   UPDATER_UNIT="/etc/systemd/system/storybox-updater.service"
   SYSTEMD_CHANGED=0
-  if [ -f "$UPDATER_UNIT" ] && grep -q '^Type=oneshot$' "$UPDATER_UNIT"; then
-    sed -i 's/^Type=oneshot$/Type=simple/' "$UPDATER_UNIT"
+  if [ -f "$UPDATER_UNIT" ] || systemctl is-enabled storybox-updater.service >/dev/null 2>&1; then
+    systemctl disable --now storybox-updater.service >/dev/null 2>&1 || true
+    rm -f "$UPDATER_UNIT"
     SYSTEMD_CHANGED=1
   fi
   if [ -f "$KIOSK_UNIT" ] && ! grep -q 'goodix-touch-reset\.service' "$KIOSK_UNIT"; then
